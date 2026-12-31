@@ -1,0 +1,21 @@
+# Secrets & environment files
+.env
+.env.*
+!.env.example
+
+# Python / Backend
+.venv/
+__pycache__/
+*.py[cod]
+backend/data/
+*.db
+
+# Node / Frontend
+node_modules/
+.next/
+out/
+tsconfig.tsbuildinfo
+
+# OS / Editor
+.DS_Store
+Thumbs.db

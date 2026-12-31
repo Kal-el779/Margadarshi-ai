@@ -1,0 +1,220 @@
+from __future__ import annotations
+
+import json
+import os
+import re
+from dataclasses import dataclass
+from typing import Literal, Sequence
+
+from dotenv import load_dotenv
+from google import genai
+from google.genai import types
+
+from app.knowledge_base import (
+    format_grounded_answer,
+    load_knowledge_base,
+    search_knowledge_base,
+)
+
+DEFAULT_BASE_URL = "https://fde-talent-hunt-geminikeys.onrender.com"
+DEFAULT_MODEL = "gemini-3.5-flash-lite"
+
+# Gemini Flash-Lite style token rates (USD per 1M tokens)
+INPUT_COST_PER_MILLION = 0.075
+OUTPUT_COST_PER_MILLION = 0.30
+MAX_HISTORY_MESSAGES = 6
+KB_CONTEXT_LIMIT = 2
+MAX_CHUNK_CHARS = 1200
+
+SentimentValue = Literal["happy", "neutral", "not_happy"]
+
+CATEGORIES = (
+    "Programs & Courses",
+    "Fees & Admissions",
+    "Cohorts & Schedule",
+    "About Alumnx",
+    "Careers & Jobs",
+    "General",
+)
+
+SYSTEM_INSTRUCTION = (
+    "You are the Alumnx AI career copilot. Answer questions about Alumnx AI Labs "
+    "using ONLY the provided Knowledge Base passages. Cite page numbers and section "
+    "names when available. If the passages do not contain the answer, say so clearly "
+    "and do not guess. Respond ONLY with valid JSON containing keys: "
+    '"answer" (string), "category" (one of: '
+    + ", ".join(CATEGORIES)
+    + '), and "sentiment" (user\'s likely sentiment: "happy", "neutral", or "not_happy").'
+)
+
+
+@dataclass(frozen=True)
+class AgentReply:
+    answer: str
+    category: str | None = None
+    sentiment: SentimentValue | None = None
+    input_tokens: int | None = None
+    output_tokens: int | None = None
+    estimated_cost_usd: float | None = None
+
+
+def estimate_cost_usd(
+    input_tokens: int | None, output_tokens: int | None
+) -> float | None:
+    if input_tokens is None and output_tokens is None:
+        return None
+    in_tok = input_tokens or 0
+    out_tok = output_tokens or 0
+    cost = (in_tok * INPUT_COST_PER_MILLION + out_tok * OUTPUT_COST_PER_MILLION) / 1_000_000
+    return round(cost, 6)
+
+
+def get_gemini_api_key() -> str:
+    load_dotenv()
+    return (
+        os.getenv("GEMINI_FDE_TALENT_HUNT_KEY")
+        or os.getenv("GEMINI_API_KEY")
+        or ""
+    ).strip()
+
+
+def build_gemini_client(api_key: str) -> genai.Client:
+    base_url = os.getenv("GEMINI_BASE_URL", DEFAULT_BASE_URL).strip() or DEFAULT_BASE_URL
+    return genai.Client(
+        api_key=api_key,
+        http_options={"base_url": base_url},
+    )
+
+
+def _format_kb_context(query: str, pdf_path: str) -> str:
+    chunks = load_knowledge_base(pdf_path)
+    results = search_knowledge_base(query, chunks, limit=KB_CONTEXT_LIMIT)
+    if not results:
+        return "No matching passages found in the Knowledge Base."
+
+    formatted: list[str] = []
+    for result in results:
+        chunk = result.chunk
+        page_label = (
+            f"p. {chunk.page_start}"
+            if chunk.page_start == chunk.page_end
+            else f"pp. {chunk.page_start}-{chunk.page_end}"
+        )
+        snippet = chunk.text[:MAX_CHUNK_CHARS]
+        formatted.append(f"[{page_label}, {chunk.section}]\n{snippet}")
+    return "\n\n---\n\n".join(formatted)
+
+
+def _to_genai_history(history: Sequence[dict[str, str]]) -> list[types.Content]:
+    contents: list[types.Content] = []
+    for item in history[-MAX_HISTORY_MESSAGES:]:
+        role = "model" if item.get("role") == "assistant" else "user"
+        text = (item.get("content") or "")[:1000]
+        if text:
+            contents.append(
+                types.Content(
+                    role=role,
+                    parts=[types.Part.from_text(text=text)],
+                )
+            )
+    return contents
+
+
+def classify_question_fallback(message: str) -> str:
+    lowered = message.lower()
+    if any(w in lowered for w in ("fee", "cost", "price", "payment", "installment", "scholarship")):
+        return "Fees & Admissions"
+    if any(w in lowered for w in ("cohort", "schedule", "timing", "date", "duration", "start", "weekend")):
+        return "Cohorts & Schedule"
+    if any(w in lowered for w in ("program", "course", "curriculum", "accelerator", "syllabus", "fde", "learn")):
+        return "Programs & Courses"
+    if any(w in lowered for w in ("job", "career", "hiring", "resume", "placement", "internship", "referral")):
+        return "Careers & Jobs"
+    if any(w in lowered for w in ("alumnx", "founder", "vijender", "office", "address", "mission", "about")):
+        return "About Alumnx"
+    return "General"
+
+
+def evaluate_sentiment_fallback(message: str, answer: str) -> SentimentValue:
+    lowered_msg = message.lower()
+    lowered_ans = answer.lower()
+    if any(w in lowered_msg for w in ("thanks", "thank you", "awesome", "great", "helpful", "nice", "love")):
+        return "happy"
+    if any(w in lowered_msg for w in ("bad", "useless", "wrong", "frustrated", "annoying", "terrible", "not helpful")):
+        return "not_happy"
+    if "couldn't find" in lowered_ans or "do not have" in lowered_ans or "not in the knowledge base" in lowered_ans:
+        return "neutral"
+    return "happy"
+
+
+def _parse_structured_reply(raw: str, message: str) -> tuple[str, str, SentimentValue]:
+    cleaned = raw.strip()
+    match = re.search(r"\{.*\}", cleaned, re.DOTALL)
+    if match:
+        try:
+            data = json.loads(match.group(0))
+            answer = (data.get("answer") or "").strip()
+            cat = data.get("category")
+            sent = data.get("sentiment")
+            valid_cat = cat if cat in CATEGORIES else classify_question_fallback(message)
+            valid_sent: SentimentValue = (
+                sent
+                if sent in ("happy", "neutral", "not_happy")
+                else evaluate_sentiment_fallback(message, answer)
+            )
+            if answer:
+                return answer, valid_cat, valid_sent
+        except json.JSONDecodeError:
+            pass
+
+    fallback_ans = cleaned or "I could not generate a response for that question."
+    return (
+        fallback_ans,
+        classify_question_fallback(message),
+        evaluate_sentiment_fallback(message, fallback_ans),
+    )
+
+
+def run_chat_agent(
+    message: str,
+    history: Sequence[dict[str, str]],
+    pdf_path: str,
+) -> AgentReply:
+    api_key = get_gemini_api_key()
+    if not api_key:
+        chunks = load_knowledge_base(pdf_path)
+        results = search_knowledge_base(message, chunks)
+        answer = format_grounded_answer(message, results)
+        return AgentReply(
+            answer=answer,
+            category=classify_question_fallback(message),
+            sentiment=evaluate_sentiment_fallback(message, answer),
+        )
+
+    kb_context = _format_kb_context(message, pdf_path)
+    client = build_gemini_client(api_key)
+    model = os.getenv("GEMINI_MODEL", DEFAULT_MODEL).strip() or DEFAULT_MODEL
+    chat = client.chats.create(
+        model=model,
+        history=_to_genai_history(history),
+        config=types.GenerateContentConfig(
+            system_instruction=SYSTEM_INSTRUCTION,
+            response_mime_type="application/json",
+        ),
+    )
+    prompt = f"Knowledge Base passages:\n{kb_context}\n\nUser question: {message}"
+    response = chat.send_message(prompt)
+    usage = getattr(response, "usage_metadata", None)
+    in_tok = (getattr(usage, "prompt_token_count", None) or 0) if usage else 0
+    out_tok = (getattr(usage, "candidates_token_count", None) or 0) if usage else 0
+
+    answer, category, sentiment = _parse_structured_reply(response.text or "", message)
+
+    return AgentReply(
+        answer=answer,
+        category=category,
+        sentiment=sentiment,
+        input_tokens=in_tok or None,
+        output_tokens=out_tok or None,
+        estimated_cost_usd=estimate_cost_usd(in_tok, out_tok) if (in_tok or out_tok) else None,
+    )

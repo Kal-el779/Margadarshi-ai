@@ -1,0 +1,64 @@
+from __future__ import annotations
+
+import os
+import unittest
+from pathlib import Path
+from types import SimpleNamespace
+from unittest.mock import patch
+
+from app.agent import DEFAULT_BASE_URL, build_gemini_client, estimate_cost_usd, run_chat_agent
+
+PDF_PATH = str(
+    (Path(__file__).parents[1] / "knowledge_base" / "Alumnx-AI-Labs-Overview.pdf").resolve()
+)
+
+
+class AgentTests(unittest.TestCase):
+    def test_falls_back_to_extractive_answer_without_api_key(self) -> None:
+        with patch("app.agent.get_gemini_api_key", return_value=""):
+            reply = run_chat_agent("Who founded Alumnx AI Labs?", [], PDF_PATH)
+        self.assertIn("Vijender Pochampally", reply.answer)
+        self.assertEqual(reply.category, "About Alumnx")
+
+    def test_build_gemini_client_uses_talent_hunt_base_url(self) -> None:
+        with patch("app.agent.genai.Client") as mock_client, patch.dict(
+            os.environ, {}, clear=False
+        ):
+            build_gemini_client("test-key")
+        mock_client.assert_called_once_with(
+            api_key="test-key",
+            http_options={"base_url": DEFAULT_BASE_URL},
+        )
+
+    def test_run_chat_agent_calls_gemini_when_key_present(self) -> None:
+        fake_response = SimpleNamespace(
+            text='{"answer": "Alumnx AI Labs was founded by Vijender Pochampally (p. 1).", "category": "About Alumnx", "sentiment": "happy"}',
+            usage_metadata=SimpleNamespace(
+                prompt_token_count=42,
+                candidates_token_count=12,
+            ),
+        )
+        fake_chat = SimpleNamespace(send_message=lambda msg: fake_response)
+        fake_client = SimpleNamespace(
+            chats=SimpleNamespace(create=lambda **kwargs: fake_chat)
+        )
+
+        with patch("app.agent.get_gemini_api_key", return_value="test-key"), patch(
+            "app.agent.build_gemini_client", return_value=fake_client
+        ):
+            reply = run_chat_agent(
+                "Who founded Alumnx AI Labs?",
+                [{"role": "user", "content": "Hi"}],
+                PDF_PATH,
+            )
+
+        self.assertIn("Vijender Pochampally", reply.answer)
+        self.assertEqual(reply.category, "About Alumnx")
+        self.assertEqual(reply.sentiment, "happy")
+        self.assertEqual(reply.input_tokens, 42)
+        self.assertEqual(reply.output_tokens, 12)
+        self.assertEqual(reply.estimated_cost_usd, estimate_cost_usd(42, 12))
+
+
+if __name__ == "__main__":
+    unittest.main()

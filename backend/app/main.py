@@ -1,0 +1,225 @@
+from __future__ import annotations
+
+import os
+from typing import Literal
+from uuid import UUID, uuid4
+
+from fastapi import FastAPI, File, Form, HTTPException, UploadFile
+from fastapi.middleware.cors import CORSMiddleware
+from pydantic import BaseModel, Field
+
+from app.agent import SentimentValue, run_chat_agent
+from app.db import (
+    ensure_conversation,
+    init_db,
+    list_conversations,
+    save_message,
+    update_message_feedback,
+)
+from app.resume_matcher import analyze_and_match_resume
+
+init_db()
+
+app = FastAPI(title="Alumnx AI Agent API", version="0.1.0")
+
+app.add_middleware(
+    CORSMiddleware,
+    allow_origins=[
+        os.getenv("FRONTEND_ORIGIN", "http://localhost:3000"),
+    ],
+    allow_credentials=True,
+    allow_methods=["GET", "POST", "PATCH", "DELETE"],
+    allow_headers=["*"],
+)
+
+
+class HistoryMessage(BaseModel):
+    role: Literal["assistant", "user"]
+    content: str
+
+
+class ChatRequest(BaseModel):
+    conversation_id: UUID
+    message: str = Field(min_length=1, max_length=10_000)
+    history: list[HistoryMessage] = Field(default_factory=list, max_length=50)
+
+
+class ChatResponse(BaseModel):
+    message_id: str
+    answer: str
+    category: str | None = None
+    sentiment: SentimentValue | None = None
+    input_tokens: int | None = None
+    output_tokens: int | None = None
+    estimated_cost_usd: float | None = None
+
+
+class JobMatch(BaseModel):
+    title: str
+    company: str | None = None
+    location: str | None = None
+    url: str
+    match_score: int | None = None
+
+
+class ResumeResponse(BaseModel):
+    message_id: str
+    summary: str
+    jobs: list[JobMatch]
+    input_tokens: int | None = None
+    output_tokens: int | None = None
+    estimated_cost_usd: float | None = None
+
+
+class FeedbackRequest(BaseModel):
+    feedback: SentimentValue
+
+
+@app.get("/health")
+def health() -> dict[str, str]:
+    return {"status": "ok"}
+
+
+@app.get("/api/conversations")
+def get_conversations() -> list[dict]:
+    return list_conversations()
+
+
+@app.patch("/api/messages/{message_id}/feedback")
+def set_message_feedback(message_id: str, request: FeedbackRequest) -> dict[str, str]:
+    updated = update_message_feedback(message_id, request.feedback)
+    if not updated:
+        raise HTTPException(status_code=404, detail="Message not found.")
+    return {"status": "ok"}
+
+
+@app.post("/api/chat", response_model=ChatResponse)
+def chat(request: ChatRequest) -> ChatResponse:
+    pdf_path = os.path.join(
+        os.getenv("KNOWLEDGE_BASE_DIR", "./knowledge_base"),
+        "Alumnx-AI-Labs-Overview.pdf",
+    )
+    try:
+        reply = run_chat_agent(
+            message=request.message,
+            history=[item.model_dump() for item in request.history],
+            pdf_path=os.path.abspath(pdf_path),
+        )
+    except FileNotFoundError as error:
+        raise HTTPException(
+            status_code=503,
+            detail="The Alumnx Knowledge Base PDF is not configured on the backend.",
+        ) from error
+    except ValueError as error:
+        raise HTTPException(
+            status_code=500,
+            detail="The configured Alumnx Knowledge Base PDF contains no readable text.",
+        ) from error
+
+    conv_id = str(request.conversation_id)
+    title = (
+        f"{request.message[:36]}…"
+        if len(request.message) > 36
+        else request.message
+    )
+    ensure_conversation(conv_id, title=title)
+    save_message(
+        message_id=str(uuid4()),
+        conversation_id=conv_id,
+        role="user",
+        content=request.message,
+    )
+
+    assistant_id = str(uuid4())
+    save_message(
+        message_id=assistant_id,
+        conversation_id=conv_id,
+        role="assistant",
+        content=reply.answer,
+        input_tokens=reply.input_tokens,
+        output_tokens=reply.output_tokens,
+        estimated_cost_usd=reply.estimated_cost_usd,
+        category=reply.category,
+        sentiment=reply.sentiment,
+        sentiment_source="ai_evaluated" if reply.sentiment else None,
+    )
+
+    return ChatResponse(
+        message_id=assistant_id,
+        answer=reply.answer,
+        category=reply.category,
+        sentiment=reply.sentiment,
+        input_tokens=reply.input_tokens,
+        output_tokens=reply.output_tokens,
+        estimated_cost_usd=reply.estimated_cost_usd,
+    )
+
+
+@app.post("/api/resume", response_model=ResumeResponse)
+async def recommend_jobs(
+    conversation_id: UUID = Form(...),
+    file: UploadFile = File(...),
+) -> ResumeResponse:
+    conv_id = str(conversation_id)
+    filename = file.filename or ""
+    lower_name = filename.lower()
+    if not lower_name.endswith((".pdf", ".doc", ".docx")):
+        raise HTTPException(
+            status_code=415,
+            detail="Please upload a PDF or Word document (.doc or .docx).",
+        )
+
+    content = await file.read(10 * 1024 * 1024 + 1)
+    if len(content) > 10 * 1024 * 1024:
+        raise HTTPException(status_code=413, detail="Resume must be 10 MB or smaller.")
+
+    try:
+        result = await analyze_and_match_resume(filename, content)
+    except ValueError as error:
+        raise HTTPException(status_code=400, detail=str(error)) from error
+    except RuntimeError as error:
+        raise HTTPException(status_code=503, detail=str(error)) from error
+    except Exception as error:
+        raise HTTPException(
+            status_code=502,
+            detail=f"Could not complete resume job matching: {error}",
+        ) from error
+
+    jobs_payload = [
+        {
+            "title": job.title,
+            "company": job.company,
+            "location": job.location,
+            "url": job.url,
+            "match_score": job.match_score,
+        }
+        for job in result.jobs
+    ]
+    ensure_conversation(conv_id, title="Resume review")
+    save_message(
+        message_id=str(uuid4()),
+        conversation_id=conv_id,
+        role="user",
+        content="I'd like recommendations based on my resume.",
+        attachment={"name": filename, "size": len(content)},
+    )
+    assistant_id = str(uuid4())
+    save_message(
+        message_id=assistant_id,
+        conversation_id=conv_id,
+        role="assistant",
+        content=result.summary,
+        input_tokens=result.input_tokens,
+        output_tokens=result.output_tokens,
+        estimated_cost_usd=result.estimated_cost_usd,
+        jobs=jobs_payload,
+    )
+
+    return ResumeResponse(
+        message_id=assistant_id,
+        summary=result.summary,
+        jobs=[JobMatch(**job) for job in jobs_payload],
+        input_tokens=result.input_tokens,
+        output_tokens=result.output_tokens,
+        estimated_cost_usd=result.estimated_cost_usd,
+    )

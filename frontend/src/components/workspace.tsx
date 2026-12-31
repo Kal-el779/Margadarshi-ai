@@ -1,0 +1,918 @@
+"use client";
+
+import {
+  ArrowDown,
+  ArrowUp,
+  BarChart3,
+  Bot,
+  BriefcaseBusiness,
+  Check,
+  ChevronDown,
+  FileText,
+  MessageCircle,
+  MoreHorizontal,
+  Paperclip,
+  Plus,
+  Search,
+  Sparkles,
+  ThumbsDown,
+  ThumbsUp,
+  X,
+} from "lucide-react";
+import {
+  type ChangeEvent,
+  type FormEvent,
+  type ReactNode,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
+
+type Feedback = "happy" | "neutral" | "not_happy";
+type SentimentSource = "human_provided" | "ai_evaluated";
+
+type Job = {
+  title: string;
+  company?: string;
+  location?: string;
+  url: string;
+  match_score?: number;
+};
+
+type ChatMessage = {
+  id: string;
+  role: "assistant" | "user";
+  content: string;
+  createdAt: string;
+  inputTokens?: number;
+  outputTokens?: number;
+  estimatedCostUsd?: number | null;
+  category?: string;
+  feedback?: Feedback;
+  sentiment?: Feedback;
+  sentimentSource?: SentimentSource;
+  attachment?: { name: string; size: number };
+  jobs?: Job[];
+};
+
+type Conversation = {
+  id: string;
+  title: string;
+  updatedAt: string;
+  messages: ChatMessage[];
+};
+
+type AnalyticsPageProps = {
+  conversations: Conversation[];
+  onBack: () => void;
+};
+
+const STORAGE_KEY = "alumnx-agent-conversations-v1";
+const API_URL = process.env.NEXT_PUBLIC_API_URL ?? "http://localhost:8000";
+const MAX_FILE_SIZE = 10 * 1024 * 1024;
+const INITIAL_MESSAGE: ChatMessage = {
+  id: "welcome",
+  role: "assistant",
+  content:
+    "Hey there! I'm your Alumnx AI copilot. Ask me about our programs and cohorts, or share your resume to explore matching opportunities.",
+  createdAt: "2026-12-30T00:00:00.000Z",
+};
+const BOOTSTRAP_CONVERSATION: Conversation = {
+  id: "bootstrap",
+  title: "New conversation",
+  updatedAt: INITIAL_MESSAGE.createdAt,
+  messages: [INITIAL_MESSAGE],
+};
+
+function createConversation(): Conversation {
+  const now = new Date().toISOString();
+  return {
+    id: crypto.randomUUID(),
+    title: "New conversation",
+    updatedAt: now,
+    messages: [{ ...INITIAL_MESSAGE, id: crypto.randomUUID(), createdAt: now }],
+  };
+}
+
+function formatTime(value: string) {
+  return new Intl.DateTimeFormat("en", {
+    hour: "numeric",
+    minute: "2-digit",
+  }).format(new Date(value));
+}
+
+function formatListDate(value: string) {
+  const date = new Date(value);
+  const today = new Date();
+  if (date.toDateString() === today.toDateString()) return formatTime(value);
+  return new Intl.DateTimeFormat("en", {
+    month: "short",
+    day: "numeric",
+  }).format(date);
+}
+
+function formatTokens(value: number) {
+  return new Intl.NumberFormat("en", { notation: "compact" }).format(value);
+}
+
+function getErrorMessage(error: unknown) {
+  return error instanceof Error ? error.message : "Something went wrong.";
+}
+
+function responseMessage(payload: unknown, fallback: string) {
+  if (
+    payload &&
+    typeof payload === "object" &&
+    "detail" in payload &&
+    typeof payload.detail === "string"
+  ) {
+    return payload.detail;
+  }
+  return fallback;
+}
+
+export function Workspace() {
+  const [conversations, setConversations] = useState<Conversation[]>([
+    BOOTSTRAP_CONVERSATION,
+  ]);
+  const [activeId, setActiveId] = useState(BOOTSTRAP_CONVERSATION.id);
+  const [activeView, setActiveView] = useState<"chat" | "analytics">("chat");
+  const [query, setQuery] = useState("");
+  const [draft, setDraft] = useState("");
+  const [sending, setSending] = useState(false);
+  const [uploading, setUploading] = useState(false);
+  const [hydrated, setHydrated] = useState(false);
+  const [backendLive, setBackendLive] = useState(false);
+  const [showScrollButton, setShowScrollButton] = useState(false);
+  const fileInputRef = useRef<HTMLInputElement>(null);
+  const scrollRef = useRef<HTMLDivElement>(null);
+  const bottomRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    let active = true;
+    async function hydrate() {
+      try {
+        const healthRes = await fetch(`${API_URL}/health`);
+        if (active && healthRes.ok) {
+          setBackendLive(true);
+        }
+      } catch {
+        if (active) setBackendLive(false);
+      }
+
+      try {
+        const res = await fetch(`${API_URL}/api/conversations`);
+        if (res.ok) {
+          const remote = (await res.json()) as Conversation[];
+          if (active && Array.isArray(remote) && remote.length > 0) {
+            setConversations(remote);
+            setActiveId(remote[0].id);
+            setHydrated(true);
+            return;
+          }
+        }
+      } catch {
+        // Fall back to localStorage when backend is unreachable
+      }
+
+      try {
+        const saved = window.localStorage.getItem(STORAGE_KEY);
+        if (saved) {
+          const parsed = JSON.parse(saved) as Conversation[];
+          if (active && Array.isArray(parsed) && parsed.length > 0) {
+            setConversations(parsed);
+            setActiveId(parsed[0].id);
+            setHydrated(true);
+            return;
+          }
+        }
+      } catch (error) {
+        console.error("Could not restore saved conversations.", error);
+      }
+
+      if (active) {
+        const initial = createConversation();
+        setConversations([initial]);
+        setActiveId(initial.id);
+        setHydrated(true);
+      }
+    }
+    void hydrate();
+    return () => {
+      active = false;
+    };
+  }, []);
+
+  useEffect(() => {
+    if (hydrated) {
+      try {
+        window.localStorage.setItem(STORAGE_KEY, JSON.stringify(conversations));
+      } catch (error) {
+        console.error("Could not save conversations in this browser.", error);
+      }
+    }
+  }, [conversations, hydrated]);
+
+  const activeConversation = conversations.find((item) => item.id === activeId);
+  const activeMessageCount = activeConversation?.messages.length;
+  const visibleConversations = conversations.filter((item) =>
+    item.title.toLowerCase().includes(query.toLowerCase()),
+  );
+
+  useEffect(() => {
+    if (activeMessageCount == null) return;
+    bottomRef.current?.scrollIntoView({ behavior: "smooth", block: "end" });
+  }, [activeMessageCount, activeId, sending]);
+
+  function updateConversation(
+    conversationId: string,
+    update: (conversation: Conversation) => Conversation,
+  ) {
+    setConversations((current) =>
+      current.map((conversation) =>
+        conversation.id === conversationId ? update(conversation) : conversation,
+      ),
+    );
+  }
+
+  function startConversation() {
+    if (!hydrated) return;
+    const next = createConversation();
+    setConversations((current) => [next, ...current]);
+    setActiveId(next.id);
+    setActiveView("chat");
+    setDraft("");
+  }
+
+  async function sendMessage(
+    event?: FormEvent<HTMLFormElement>,
+    messageOverride?: string,
+  ) {
+    event?.preventDefault();
+    const content = (messageOverride ?? draft).trim();
+    if (!hydrated || !content || sending || uploading || !activeConversation) return;
+
+    const conversationId = activeConversation.id;
+    const userMessage: ChatMessage = {
+      id: crypto.randomUUID(),
+      role: "user",
+      content,
+      createdAt: new Date().toISOString(),
+    };
+    const firstUserMessage = !activeConversation.messages.some(
+      (message) => message.role === "user",
+    );
+
+    updateConversation(conversationId, (conversation) => ({
+      ...conversation,
+      title: firstUserMessage
+        ? content.length > 36
+          ? `${content.slice(0, 36)}…`
+          : content
+        : conversation.title,
+      updatedAt: userMessage.createdAt,
+      messages: [...conversation.messages, userMessage],
+    }));
+    setDraft("");
+    setSending(true);
+
+    try {
+      const response = await fetch(`${API_URL}/api/chat`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          conversation_id: conversationId,
+          message: content,
+          history: activeConversation.messages
+            .filter((message) => message.id !== "welcome")
+            .map(({ role, content: text }) => ({ role, content: text })),
+        }),
+      });
+      const payload = (await response.json()) as {
+        message_id?: string;
+        answer?: string;
+        input_tokens?: number;
+        output_tokens?: number;
+        estimated_cost_usd?: number | null;
+        category?: string;
+        sentiment?: Feedback;
+      };
+      if (!response.ok) {
+        throw new Error(responseMessage(payload, "The agent couldn't answer."));
+      }
+
+      const assistantMessage: ChatMessage = {
+        id: payload.message_id ?? crypto.randomUUID(),
+        role: "assistant",
+        content: payload.answer ?? "I couldn't generate a response.",
+        createdAt: new Date().toISOString(),
+        inputTokens: payload.input_tokens,
+        outputTokens: payload.output_tokens,
+        estimatedCostUsd: payload.estimated_cost_usd,
+        category: payload.category,
+        sentiment: payload.sentiment,
+        sentimentSource: payload.sentiment ? "ai_evaluated" : undefined,
+      };
+      updateConversation(conversationId, (conversation) => ({
+        ...conversation,
+        updatedAt: assistantMessage.createdAt,
+        messages: [...conversation.messages, assistantMessage],
+      }));
+    } catch (error) {
+      const assistantMessage: ChatMessage = {
+        id: crypto.randomUUID(),
+        role: "assistant",
+        content: `I couldn't reach the Alumnx agent service. ${getErrorMessage(error)} Make sure the backend is running, then try again.`,
+        createdAt: new Date().toISOString(),
+      };
+      updateConversation(conversationId, (conversation) => ({
+        ...conversation,
+        messages: [...conversation.messages, assistantMessage],
+      }));
+    } finally {
+      setSending(false);
+    }
+  }
+
+  async function uploadResume(event: ChangeEvent<HTMLInputElement>) {
+    const file = event.target.files?.[0];
+    event.target.value = "";
+    if (!hydrated || !file || uploading || !activeConversation) return;
+    const extension = file.name.split(".").pop()?.toLowerCase();
+    if (!extension || !["pdf", "doc", "docx"].includes(extension)) {
+      window.alert("Please upload a PDF or Word document.");
+      return;
+    }
+    if (file.size > MAX_FILE_SIZE) {
+      window.alert("Please choose a file smaller than 10 MB.");
+      return;
+    }
+
+    const conversationId = activeConversation.id;
+    const userMessage: ChatMessage = {
+      id: crypto.randomUUID(),
+      role: "user",
+      content: "I'd like recommendations based on my resume.",
+      createdAt: new Date().toISOString(),
+      attachment: { name: file.name, size: file.size },
+    };
+    updateConversation(conversationId, (conversation) => ({
+      ...conversation,
+      title: conversation.title === "New conversation" ? "Resume review" : conversation.title,
+      updatedAt: userMessage.createdAt,
+      messages: [...conversation.messages, userMessage],
+    }));
+    setUploading(true);
+
+    try {
+      const formData = new FormData();
+      formData.append("file", file);
+      formData.append("conversation_id", conversationId);
+      const response = await fetch(`${API_URL}/api/resume`, {
+        method: "POST",
+        body: formData,
+      });
+      const payload = (await response.json()) as {
+        message_id?: string;
+        detail?: string;
+        summary?: string;
+        jobs?: Job[];
+        input_tokens?: number;
+        output_tokens?: number;
+        estimated_cost_usd?: number | null;
+      };
+      if (!response.ok) {
+        throw new Error(responseMessage(payload, "Resume matching isn't available yet."));
+      }
+
+      const assistantMessage: ChatMessage = {
+        id: payload.message_id ?? crypto.randomUUID(),
+        role: "assistant",
+        content: payload.summary ?? "I reviewed the resume and found these possible matches.",
+        createdAt: new Date().toISOString(),
+        jobs: payload.jobs ?? [],
+        inputTokens: payload.input_tokens,
+        outputTokens: payload.output_tokens,
+        estimatedCostUsd: payload.estimated_cost_usd,
+      };
+      updateConversation(conversationId, (conversation) => ({
+        ...conversation,
+        messages: [...conversation.messages, assistantMessage],
+      }));
+    } catch (error) {
+      const assistantMessage: ChatMessage = {
+        id: crypto.randomUUID(),
+        role: "assistant",
+        content: getErrorMessage(error),
+        createdAt: new Date().toISOString(),
+      };
+      updateConversation(conversationId, (conversation) => ({
+        ...conversation,
+        messages: [...conversation.messages, assistantMessage],
+      }));
+    } finally {
+      setUploading(false);
+    }
+  }
+
+  function addFeedback(messageId: string, feedback: Feedback) {
+    if (!hydrated || !activeConversation) return;
+    updateConversation(activeConversation.id, (conversation) => ({
+      ...conversation,
+      messages: conversation.messages.map((message) =>
+        message.id === messageId
+          ? {
+              ...message,
+              feedback,
+              sentiment: feedback,
+              sentimentSource: "human_provided",
+            }
+          : message,
+      ),
+    }));
+    void fetch(`${API_URL}/api/messages/${messageId}/feedback`, {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ feedback }),
+    }).catch(() => {});
+  }
+
+  function handleScroll() {
+    const element = scrollRef.current;
+    if (!element) return;
+    setShowScrollButton(
+      element.scrollHeight - element.scrollTop - element.clientHeight > 280,
+    );
+  }
+
+  const sendSuggestion = (value: string) => {
+    void sendMessage(undefined, value);
+  };
+
+  if (activeView === "analytics") {
+    return (
+      <AnalyticsPage
+        conversations={conversations}
+        onBack={() => setActiveView("chat")}
+      />
+    );
+  }
+
+  return (
+    <main className="app-shell">
+      <aside className="sidebar">
+        <div className="sidebar-brand">
+          <div className="brand-mark"><Sparkles size={19} strokeWidth={2.2} /></div>
+          <div className="brand-copy">
+            <strong>alumnx<span>.ai</span></strong>
+            <small>CAREER COPILOT</small>
+          </div>
+        </div>
+
+        <button className="new-chat-button" onClick={startConversation}>
+          <Plus size={17} />
+          <span>New conversation</span>
+          <span className="shortcut">⌘ K</span>
+        </button>
+
+        <div className="sidebar-section-heading">
+          <span>YOUR CHATS</span>
+          <button className="icon-button sidebar-more" aria-label="More chat options">
+            <MoreHorizontal size={18} />
+          </button>
+        </div>
+        <label className="search-field">
+          <Search size={15} />
+          <input
+            value={query}
+            onChange={(event) => setQuery(event.target.value)}
+            placeholder="Search conversations"
+          />
+          {query && (
+            <button type="button" className="icon-button search-clear" onClick={() => setQuery("")} aria-label="Clear search">
+              <X size={14} />
+            </button>
+          )}
+        </label>
+
+        <nav className="conversation-list" aria-label="Conversations">
+          {visibleConversations.length === 0 && (
+            <p className="empty-sidebar">No conversations found.</p>
+          )}
+          {visibleConversations.map((conversation) => (
+            <button
+              key={conversation.id}
+              className={`conversation-item ${conversation.id === activeId ? "selected" : ""}`}
+              onClick={() => setActiveId(conversation.id)}
+            >
+              <MessageCircle size={16} />
+              <span className="conversation-title">{conversation.title}</span>
+              <time>{hydrated ? formatListDate(conversation.updatedAt) : "…"}</time>
+            </button>
+          ))}
+        </nav>
+
+        <div className="sidebar-bottom">
+          <button className="nav-item" onClick={() => setActiveView("analytics")}>
+            <BarChart3 size={17} />
+            <span>Analytics</span>
+            <span className="nav-arrow"><ArrowUp size={13} /></span>
+          </button>
+          <div className="user-profile">
+            <div className="avatar">A</div>
+            <div className="profile-copy">
+              <strong>Alumnx community</strong>
+              <span>Talent explorer</span>
+            </div>
+            <ChevronDown size={16} className="profile-chevron" />
+          </div>
+        </div>
+      </aside>
+
+      <section className="main-panel">
+        <header className="chat-header">
+          <div className="chat-header-title">
+            <div className="mobile-brand"><span className="brand-mark"><Sparkles size={17} /></span>alumnx.ai</div>
+            <div className="header-bot-icon"><Bot size={18} /></div>
+            <div>
+              <h1>Alumnx AI assistant</h1>
+              <p><span className="status-dot" /> Here to help you grow</p>
+            </div>
+          </div>
+          <div className="header-actions">
+            <span className={backendLive ? "grounded-badge" : "grounded-badge pending"}>
+              <span /> {backendLive ? "Knowledge Base live" : "Backend offline"}
+            </span>
+            <button className="icon-button header-more" aria-label="More options"><MoreHorizontal size={20} /></button>
+            <button className="mobile-analytics icon-button" onClick={() => setActiveView("analytics")} aria-label="Open analytics">
+              <BarChart3 size={18} />
+            </button>
+          </div>
+        </header>
+
+        <div className="conversation-scroll" ref={scrollRef} onScroll={handleScroll}>
+          <div className="message-column">
+            <div className="date-divider"><span>Today</span></div>
+            {activeConversation?.messages.map((message) => (
+              <MessageBubble
+                key={message.id}
+                message={message}
+                onFeedback={addFeedback}
+              />
+            ))}
+            {(sending || uploading) && (
+              <div className="assistant-row">
+                <div className="assistant-avatar"><Sparkles size={15} /></div>
+                <div className="typing-indicator" aria-label={uploading ? "Analyzing resume" : "Thinking"}>
+                  <span /><span /><span />
+                  <small>{uploading ? "Reviewing your resume…" : "Thinking…"}</small>
+                </div>
+              </div>
+            )}
+            {activeConversation?.messages.length === 1 && (
+              <div className="suggestion-area">
+                <p>A few things you can ask</p>
+                <div className="suggestion-grid">
+                  <button onClick={() => sendSuggestion("What programs does Alumnx AI Labs offer?")}>
+                    <span className="suggestion-icon mint"><Sparkles size={15} /></span>
+                    <span>Explore programs <ArrowUp size={13} /></span>
+                  </button>
+                  <button onClick={() => sendSuggestion("Tell me about the latest cohort.")}>
+                    <span className="suggestion-icon lavender"><MessageCircle size={15} /></span>
+                    <span>Discover cohorts <ArrowUp size={13} /></span>
+                  </button>
+                  <button onClick={() => fileInputRef.current?.click()}>
+                    <span className="suggestion-icon peach"><BriefcaseBusiness size={15} /></span>
+                    <span>Find a role for me <ArrowUp size={13} /></span>
+                  </button>
+                </div>
+              </div>
+            )}
+            <div ref={bottomRef} />
+          </div>
+          {showScrollButton && (
+            <button className="scroll-bottom-button" onClick={() => bottomRef.current?.scrollIntoView({ behavior: "smooth" })} aria-label="Scroll to latest message">
+              <ArrowDown size={17} />
+            </button>
+          )}
+        </div>
+
+        <div className="composer-wrap">
+          <form className="composer" onSubmit={(event) => void sendMessage(event)}>
+            <button type="button" className="attach-button" onClick={() => fileInputRef.current?.click()} aria-label="Upload resume" title="Upload a resume">
+              {uploading ? <span className="tiny-spinner" /> : <Paperclip size={19} />}
+            </button>
+            <input
+              ref={fileInputRef}
+              type="file"
+              accept=".pdf,.doc,.docx,application/pdf,application/msword,application/vnd.openxmlformats-officedocument.wordprocessingml.document"
+              className="visually-hidden"
+              onChange={(event) => void uploadResume(event)}
+            />
+            <textarea
+              value={draft}
+              onChange={(event) => setDraft(event.target.value)}
+              onKeyDown={(event) => {
+                if (event.key === "Enter" && !event.shiftKey) {
+                  event.preventDefault();
+                  void sendMessage();
+                }
+              }}
+              placeholder="Ask anything about Alumnx…"
+              rows={1}
+              aria-label="Message"
+            />
+            <button
+              type="submit"
+              className="send-button"
+              disabled={!draft.trim() || sending || uploading}
+              aria-label="Send message"
+            >
+              <ArrowUp size={17} strokeWidth={2.4} />
+            </button>
+          </form>
+          <p className="composer-note">
+            <FileText size={12} /> AI can make mistakes. Answers are based on Alumnx&apos;s Knowledge Base.
+            <span> · </span>
+            <button onClick={() => fileInputRef.current?.click()}>Upload a resume</button>
+          </p>
+        </div>
+      </section>
+    </main>
+  );
+}
+
+function MessageBubble({
+  message,
+  onFeedback,
+}: {
+  message: ChatMessage;
+  onFeedback: (messageId: string, feedback: Feedback) => void;
+}) {
+  const isUser = message.role === "user";
+  const feedbackOptions: { value: Feedback; label: string; icon: typeof ThumbsUp }[] = [
+    { value: "happy", label: "Helpful", icon: ThumbsUp },
+    { value: "neutral", label: "Neutral", icon: MessageCircle },
+    { value: "not_happy", label: "Not helpful", icon: ThumbsDown },
+  ];
+
+  return (
+    <article className={`message-row ${isUser ? "user-row" : "assistant-row"}`}>
+      {!isUser && <div className="assistant-avatar"><Sparkles size={15} /></div>}
+      <div className="message-body">
+        {!isUser && <span className="message-author">Alumnx AI {message.id !== "welcome" && <><span>·</span> {formatTime(message.createdAt)}</>}</span>}
+        <div className={`message-bubble ${isUser ? "user-bubble" : "assistant-bubble"}`}>
+          {message.attachment && (
+            <div className="attachment-card">
+              <span className="file-icon"><FileText size={18} /></span>
+              <span><strong>{message.attachment.name}</strong><small>{(message.attachment.size / 1024 / 1024).toFixed(1)} MB · Resume</small></span>
+              <Check size={16} className="file-check" />
+            </div>
+          )}
+          {message.content && <p>{message.content}</p>}
+          {message.jobs && message.jobs.length > 0 && (
+            <div className="job-list">
+              {message.jobs.map((job, index) => (
+                <a className="job-card" key={`${job.url}-${index}`} href={job.url} target="_blank" rel="noreferrer">
+                  <span className="job-card-icon"><BriefcaseBusiness size={16} /></span>
+                  <span className="job-card-details">
+                    <strong>{job.title}</strong>
+                    <small>{[job.company, job.location].filter(Boolean).join(" · ")}</small>
+                  </span>
+                  {job.match_score != null && <span className="match-score">{Math.round(job.match_score)}% match</span>}
+                  <ArrowUp size={14} className="job-link-icon" />
+                </a>
+              ))}
+            </div>
+          )}
+        </div>
+        {isUser ? (
+          <span className="message-time user-message-time">{formatTime(message.createdAt)} <Check size={13} /></span>
+        ) : (
+          <div className="message-tools">
+            {message.id !== "welcome" && <span className="message-time">{formatTime(message.createdAt)}</span>}
+            {message.inputTokens != null && message.outputTokens != null && (
+              <span className="usage-chip">{formatTokens(message.inputTokens + message.outputTokens)} tokens</span>
+            )}
+            {message.estimatedCostUsd != null && (
+              <span className="usage-chip">${message.estimatedCostUsd.toFixed(4)}</span>
+            )}
+            {message.sentimentSource === "human_provided" && (
+              <span className="feedback-saved"><Check size={11} /> Feedback saved</span>
+            )}
+            <div className="feedback-actions" aria-label="Rate this response">
+              {feedbackOptions.map(({ value, label, icon: Icon }) => (
+                <button
+                  key={value}
+                  className={message.feedback === value ? "rated" : ""}
+                  title={label}
+                  aria-label={label}
+                  aria-pressed={message.feedback === value}
+                  onClick={() => onFeedback(message.id, value)}
+                >
+                  <Icon size={14} />
+                </button>
+              ))}
+            </div>
+          </div>
+        )}
+      </div>
+      {isUser && <div className="user-avatar">Y</div>}
+    </article>
+  );
+}
+
+function AnalyticsPage({ conversations, onBack }: AnalyticsPageProps) {
+  const analytics = useMemo(() => {
+    const assistantMessages = conversations.flatMap((conversation) =>
+      conversation.messages.filter((message) => message.role === "assistant"),
+    );
+    const rated = assistantMessages.filter((message) => message.sentiment);
+    const inputTokens = assistantMessages.reduce(
+      (total, message) => total + (message.inputTokens ?? 0),
+      0,
+    );
+    const outputTokens = assistantMessages.reduce(
+      (total, message) => total + (message.outputTokens ?? 0),
+      0,
+    );
+    const totalTokens = inputTokens + outputTokens;
+    const totalCost = assistantMessages.reduce(
+      (total, message) => total + (message.estimatedCostUsd ?? 0),
+      0,
+    );
+    const categories = new Map<string, number>();
+    assistantMessages.forEach((message) => {
+      if (!message.category) return;
+      const category = message.category;
+      categories.set(category, (categories.get(category) ?? 0) + 1);
+    });
+    const categoryRows = [...categories.entries()]
+      .sort((a, b) => b[1] - a[1])
+      .slice(0, 5);
+    const human = rated.filter((message) => message.sentimentSource === "human_provided");
+    const ai = rated.filter((message) => message.sentimentSource === "ai_evaluated");
+    return {
+      assistantMessages,
+      rated,
+      inputTokens,
+      outputTokens,
+      totalTokens,
+      totalCost,
+      categoryRows,
+      human,
+      ai,
+    };
+  }, [conversations]);
+
+  const sentiments: { value: Feedback; label: string; color: string }[] = [
+    { value: "happy", label: "Happy", color: "var(--green)" },
+    { value: "neutral", label: "Neutral", color: "var(--amber)" },
+    { value: "not_happy", label: "Not happy", color: "var(--rose)" },
+  ];
+  const maxCategory = Math.max(1, ...analytics.categoryRows.map(([, count]) => count));
+
+  return (
+    <main className="analytics-page">
+      <header className="analytics-header">
+        <div className="analytics-brand">
+          <span className="brand-mark"><Sparkles size={18} /></span>
+          <strong>alumnx<span>.ai</span></strong>
+        </div>
+        <button className="back-to-chat" onClick={onBack}><MessageCircle size={16} /> Back to chat</button>
+      </header>
+      <section className="analytics-content">
+        <div className="analytics-title-row">
+          <div>
+            <span className="eyebrow">OVERVIEW</span>
+            <h1>Agent analytics</h1>
+            <p>Conversation activity, feedback, and estimated usage at a glance.</p>
+          </div>
+          <span className="period-pill"><span /> All conversations</span>
+        </div>
+        <div className="metric-grid">
+          <MetricCard icon={<MessageCircle size={17} />} label="Conversations" value={conversations.length.toLocaleString()} note="Saved in this browser" tint="mint" />
+          <MetricCard icon={<Sparkles size={17} />} label="Assistant messages" value={analytics.assistantMessages.length.toLocaleString()} note="Across all conversations" tint="lavender" />
+          <MetricCard icon={<ArrowDown size={17} />} label="Estimated tokens" value={formatTokens(analytics.totalTokens)} note="Input + output" tint="peach" />
+          <MetricCard icon={<span className="dollar-icon">$</span>} label="Estimated cost" value={analytics.totalCost > 0 ? `$${analytics.totalCost.toFixed(4)}` : "—"} note={analytics.totalCost > 0 ? "Provider-reported estimate" : "Available when AI is connected"} tint="blue" />
+        </div>
+
+        <div className="analytics-grid">
+          <section className="dashboard-card question-card">
+            <div className="card-heading">
+              <div><h2>Question categories</h2><p>What people are asking the assistant</p></div>
+              <span className="card-heading-icon"><BarChart3 size={17} /></span>
+            </div>
+            {analytics.categoryRows.length === 0 ? (
+              <EmptyAnalytics message="Categories will appear after the agent is connected and conversations are analyzed." />
+            ) : (
+              <div className="category-list">
+                {analytics.categoryRows.map(([category, count]) => (
+                  <div className="category-row" key={category}>
+                    <div className="category-label"><span>{category}</span><b>{count}</b></div>
+                    <div className="bar-track"><span style={{ width: `${(count / maxCategory) * 100}%` }} /></div>
+                  </div>
+                ))}
+              </div>
+            )}
+            <div className="card-footnote"><span className="legend-dot blue-dot" /> Agent classifications appear after setup</div>
+          </section>
+
+          <section className="dashboard-card sentiment-card">
+            <div className="card-heading">
+              <div><h2>User sentiment</h2><p>Feedback about assistant responses</p></div>
+              <span className="card-heading-icon sentiment-icon"><MessageCircle size={17} /></span>
+            </div>
+            {analytics.rated.length === 0 ? (
+              <EmptyAnalytics message="No sentiment collected yet. Users can rate responses in chat." />
+            ) : (
+              <>
+                <div className="sentiment-summary">
+                  <strong>{analytics.rated.length}</strong><span>rated responses</span>
+                </div>
+                <div className="sentiment-list">
+                  {sentiments.map(({ value, label, color }) => {
+                    const count = analytics.rated.filter((message) => message.sentiment === value).length;
+                    return (
+                      <div className="sentiment-row" key={value}>
+                        <span className="sentiment-label"><i style={{ backgroundColor: color }} />{label}</span>
+                        <span className="sentiment-track"><i style={{ width: `${count / analytics.rated.length * 100}%`, backgroundColor: color }} /></span>
+                        <b>{count}</b>
+                      </div>
+                    );
+                  })}
+                </div>
+              </>
+            )}
+            <div className="sentiment-source-legend">
+              <span><i className="source-human" /> Human provided <b>{analytics.human.length}</b></span>
+              <span><i className="source-ai" /> AI evaluated <b>{analytics.ai.length}</b></span>
+            </div>
+          </section>
+
+          <section className="dashboard-card usage-card">
+            <div className="card-heading">
+              <div><h2>Token usage</h2><p>Tracked from agent responses</p></div>
+              <span className="card-heading-icon usage-icon"><ArrowDown size={17} /></span>
+            </div>
+            <div className="usage-breakdown">
+              <div><span>Input tokens</span><strong>{formatTokens(analytics.inputTokens)}</strong></div>
+              <div><span>Output tokens</span><strong>{formatTokens(analytics.outputTokens)}</strong></div>
+              <div className="usage-total"><span>Total tracked</span><strong>{formatTokens(analytics.totalTokens)}</strong></div>
+            </div>
+            <p className="cost-disclaimer">Exact token and cost breakdowns become available when Gemini usage reporting is connected.</p>
+          </section>
+
+          <section className="dashboard-card activity-card">
+            <div className="card-heading">
+              <div><h2>Recent conversations</h2><p>Latest activity in this browser</p></div>
+              <span className="card-heading-icon activity-icon"><MessageCircle size={17} /></span>
+            </div>
+            {conversations.length === 0 ? (
+              <EmptyAnalytics message="Your conversation activity will show here." />
+            ) : (
+              <div className="activity-list">
+                {conversations.slice(0, 5).map((conversation) => (
+                  <div className="activity-row" key={conversation.id}>
+                    <span className="activity-avatar"><MessageCircle size={15} /></span>
+                    <span className="activity-copy"><strong>{conversation.title}</strong><small>{conversation.messages.length - 1} messages</small></span>
+                    <time>{formatListDate(conversation.updatedAt)}</time>
+                  </div>
+                ))}
+              </div>
+            )}
+          </section>
+        </div>
+        <footer className="analytics-footer"><span className="footer-dot" /> Analytics are currently stored in this browser. Connect the backend for shared reporting.</footer>
+      </section>
+    </main>
+  );
+}
+
+function MetricCard({
+  icon,
+  label,
+  value,
+  note,
+  tint,
+}: {
+  icon: ReactNode;
+  label: string;
+  value: string;
+  note: string;
+  tint: string;
+}) {
+  return (
+    <article className="metric-card">
+      <span className={`metric-icon ${tint}`}>{icon}</span>
+      <span className="metric-label">{label}</span>
+      <strong className="metric-value">{value}</strong>
+      <span className="metric-note">{note}</span>
+    </article>
+  );
+}
+
+function EmptyAnalytics({ message }: { message: string }) {
+  return <div className="empty-analytics"><span><BarChart3 size={17} /></span><p>{message}</p></div>;
+}
