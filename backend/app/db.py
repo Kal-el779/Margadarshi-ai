@@ -55,10 +55,17 @@ def init_db() -> None:
                 sentiment_source TEXT,
                 attachment_json TEXT,
                 jobs_json TEXT,
+                stage_usage_json TEXT,
                 FOREIGN KEY (conversation_id) REFERENCES conversations(id) ON DELETE CASCADE
             );
             """
         )
+        cols = {
+            row["name"]
+            for row in conn.execute("PRAGMA table_info(messages)").fetchall()
+        }
+        if "stage_usage_json" not in cols:
+            conn.execute("ALTER TABLE messages ADD COLUMN stage_usage_json TEXT")
 
 
 def _now_iso() -> str:
@@ -110,6 +117,7 @@ def save_message(
     sentiment_source: str | None = None,
     attachment: dict[str, Any] | None = None,
     jobs: list[dict[str, Any]] | None = None,
+    stage_usage: list[dict[str, Any]] | None = None,
 ) -> None:
     now = created_at or _now_iso()
     with _connect() as conn:
@@ -119,8 +127,8 @@ def save_message(
                 id, conversation_id, role, content, created_at,
                 input_tokens, output_tokens, estimated_cost_usd,
                 category, feedback, sentiment, sentiment_source,
-                attachment_json, jobs_json
-            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                attachment_json, jobs_json, stage_usage_json
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             """,
             (
                 message_id,
@@ -137,6 +145,7 @@ def save_message(
                 sentiment_source,
                 json.dumps(attachment) if attachment is not None else None,
                 json.dumps(jobs) if jobs is not None else None,
+                json.dumps(stage_usage) if stage_usage is not None else None,
             ),
         )
 
@@ -164,7 +173,7 @@ def list_conversations() -> list[dict[str, Any]]:
             SELECT id, conversation_id, role, content, created_at,
                    input_tokens, output_tokens, estimated_cost_usd,
                    category, feedback, sentiment, sentiment_source,
-                   attachment_json, jobs_json
+                   attachment_json, jobs_json, stage_usage_json
             FROM messages
             ORDER BY created_at ASC, rowid ASC
             """
@@ -196,6 +205,8 @@ def list_conversations() -> list[dict[str, Any]]:
             msg["attachment"] = json.loads(row["attachment_json"])
         if row["jobs_json"] is not None:
             msg["jobs"] = json.loads(row["jobs_json"])
+        if row["stage_usage_json"] is not None:
+            msg["stageUsage"] = json.loads(row["stage_usage_json"])
         messages_by_conv.setdefault(row["conversation_id"], []).append(msg)
 
     return [

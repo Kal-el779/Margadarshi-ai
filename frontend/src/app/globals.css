@@ -406,3 +406,9 @@ button:focus-visible, a:focus-visible, input:focus-visible, textarea:focus-visib
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { scroll-behavior: auto !important; animation-duration: .01ms !important; animation-iteration-count: 1 !important; transition-duration: .01ms !important; }
 }
+
+.job-match-reason { display: block; margin-top: 3px; color: #566660; font-size: 11px; line-height: 1.35; }
+.job-skill-tags { display: flex; flex-wrap: wrap; gap: 4px; margin-top: 5px; }
+.skill-tag { padding: 1px 6px; border-radius: 999px; font-size: 9.5px; font-weight: 600; }
+.skill-tag.match { background: #e8f5ee; color: #2b7a5b; }
+.skill-tag.gap { background: #fdf3e7; color: #9c6a24; }

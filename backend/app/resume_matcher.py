@@ -36,6 +36,9 @@ class MatchedJob:
     company: str | None = None
     location: str | None = None
     match_score: int | None = None
+    match_reason: str | None = None
+    matching_skills: list[str] | None = None
+    missing_skills: list[str] | None = None
 
 
 @dataclass(frozen=True)
@@ -45,6 +48,7 @@ class ResumeMatchReply:
     input_tokens: int | None = None
     output_tokens: int | None = None
     estimated_cost_usd: float | None = None
+    stage_usage: list[dict[str, Any]] | None = None
 
 
 def get_mcp_url() -> str:
@@ -242,8 +246,9 @@ def _rank_jobs_with_gemini(
         "You are an AI career copilot. Compare the candidate's resume/profile against "
         "these Alumnx Jobs openings, pick up to 5 best-fitting jobs, and score each 0-100.\n"
         "Respond ONLY with valid JSON:\n"
-        '{"summary": "2-3 sentence summary of strengths and why these roles fit", '
-        '"ranked": [{"index": 0, "match_score": 88}]}\n\n'
+        '{"summary": "2-sentence summary of candidate strengths and overall fit", '
+        '"ranked": [{"index": 0, "match_score": 88, "match_reason": "1-sentence reason why it fits or lacks fit", '
+        '"matching_skills": ["Python"], "missing_skills": ["Kubernetes"]}]}\n\n'
         f"Candidate profile: {json.dumps(profile)}\n"
         f"Resume excerpt: {resume_text[:2500]}\n"
         f"Jobs: {json.dumps(jobs_payload)}"
@@ -266,6 +271,17 @@ def _rank_jobs_with_gemini(
                         continue
                     seen_urls.add(job["url"])
                     score = entry.get("match_score")
+                    reason = (entry.get("match_reason") or "").strip() or None
+                    matching = [
+                        str(s).strip()
+                        for s in (entry.get("matching_skills") or [])[:3]
+                        if str(s).strip()
+                    ] or None
+                    missing = [
+                        str(s).strip()
+                        for s in (entry.get("missing_skills") or [])[:2]
+                        if str(s).strip()
+                    ] or None
                     ranked_items.append(
                         MatchedJob(
                             title=job["title"],
@@ -273,6 +289,9 @@ def _rank_jobs_with_gemini(
                             company=job["company"] or None,
                             location=job["location"] or None,
                             match_score=int(score) if isinstance(score, (int, float)) else None,
+                            match_reason=reason,
+                            matching_skills=matching,
+                            missing_skills=missing,
                         )
                     )
             if ranked_items:
@@ -330,6 +349,25 @@ async def analyze_and_match_resume(
     )
     total_in = prof_in + rank_in
     total_out = prof_out + rank_out
+    stages: list[dict[str, Any]] = []
+    if prof_in or prof_out:
+        stages.append(
+            {
+                "stage": "Profile Extraction",
+                "input_tokens": prof_in,
+                "output_tokens": prof_out,
+                "cost_usd": estimate_cost_usd(prof_in, prof_out),
+            }
+        )
+    if rank_in or rank_out:
+        stages.append(
+            {
+                "stage": "Job Ranking",
+                "input_tokens": rank_in,
+                "output_tokens": rank_out,
+                "cost_usd": estimate_cost_usd(rank_in, rank_out),
+            }
+        )
 
     return ResumeMatchReply(
         summary=summary,
@@ -337,4 +375,5 @@ async def analyze_and_match_resume(
         input_tokens=total_in or None,
         output_tokens=total_out or None,
         estimated_cost_usd=estimate_cost_usd(total_in, total_out) if (total_in or total_out) else None,
+        stage_usage=stages or None,
     )

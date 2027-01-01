@@ -4,7 +4,7 @@ import json
 import os
 import re
 from dataclasses import dataclass
-from typing import Literal, Sequence
+from typing import Any, Literal, Sequence
 
 from dotenv import load_dotenv
 from google import genai
@@ -56,6 +56,8 @@ class AgentReply:
     input_tokens: int | None = None
     output_tokens: int | None = None
     estimated_cost_usd: float | None = None
+    jobs: list[dict[str, Any]] | None = None
+    stage_usage: list[dict[str, Any]] | None = None
 
 
 def estimate_cost_usd(
@@ -175,11 +177,131 @@ def _parse_structured_reply(raw: str, message: str) -> tuple[str, str, Sentiment
     )
 
 
-def run_chat_agent(
+_JOB_INTENT_RE = re.compile(
+    r"(?:\b(?:find|search|show|list|get|any|open|available|looking\s+for)\b.*\b(?:jobs?|openings?|roles?|positions?|internships?)\b|\bjobs?\s+(?:for|in|at)\b)",
+    re.IGNORECASE,
+)
+_JOB_FILLER_RE = re.compile(
+    r"\b(?:find|search|show|list|get|me|any|open|available|looking|for|jobs?|openings?|roles?|positions?|internships?|on|at|in|alumnx|portal|please|can|you)\b",
+    re.IGNORECASE,
+)
+
+
+def extract_job_search_keyword(message: str) -> str | None:
+    if not _JOB_INTENT_RE.search(message):
+        return None
+    if "alumnx" in message.lower() and any(
+        w in message.lower() for w in ("how", "what is", "fee", "talent hunt", "about")
+    ):
+        return None
+    cleaned = _JOB_FILLER_RE.sub(" ", message)
+    cleaned = re.sub(r"[^a-zA-Z0-9+.#/\-\s]", " ", cleaned)
+    keyword = " ".join(cleaned.split()).strip()
+    if not keyword:
+        keyword = "internship" if "intern" in message.lower() else "AI"
+    return keyword[:60]
+
+
+async def _run_job_search_chat(
+    message: str,
+    keyword: str,
+    history: Sequence[dict[str, str]],
+) -> AgentReply | None:
+    from app.resume_matcher import call_mcp_tool, get_mcp_url, parse_mcp_jobs
+
+    if not get_mcp_url():
+        return None
+
+    try:
+        raw_jobs = await call_mcp_tool(
+            "search_jobs_by_keyword", {"keyword": keyword, "topN": 5}
+        )
+    except Exception:
+        return None
+
+    parsed = parse_mcp_jobs(raw_jobs)
+    jobs_payload = [
+        {
+            "title": j["title"],
+            "company": j["company"] or None,
+            "location": j["location"] or None,
+            "url": j["url"],
+            "match_reason": j["details"][:140] if j.get("details") else None,
+        }
+        for j in parsed[:5]
+    ]
+
+    api_key = get_gemini_api_key()
+    if not api_key:
+        summary = (
+            f'Here are live Alumnx Jobs matching "{keyword}":'
+            if jobs_payload
+            else f'I searched Alumnx Jobs for "{keyword}", but no matching openings were found right now.'
+        )
+        return AgentReply(
+            answer=summary,
+            category="Careers & Jobs",
+            sentiment="happy" if jobs_payload else "neutral",
+            jobs=jobs_payload or None,
+        )
+
+    client = build_gemini_client(api_key)
+    model = os.getenv("GEMINI_MODEL", DEFAULT_MODEL).strip() or DEFAULT_MODEL
+    chat = client.chats.create(
+        model=model,
+        history=_to_genai_history(history),
+        config=types.GenerateContentConfig(
+            system_instruction=(
+                "You are the Alumnx AI career copilot. Summarize the live Alumnx Jobs "
+                "results concisely in 1-2 sentences without repeating every URL (job cards "
+                "are shown below). Respond ONLY with valid JSON: "
+                '{"answer": "...", "category": "Careers & Jobs", "sentiment": "happy|neutral|not_happy"}.'
+            ),
+            response_mime_type="application/json",
+        ),
+    )
+    prompt = f"Keyword searched: {keyword}\nJobs found: {json.dumps(jobs_payload)}\nUser question: {message}"
+    response = chat.send_message(prompt)
+    usage = getattr(response, "usage_metadata", None)
+    in_tok = (getattr(usage, "prompt_token_count", None) or 0) if usage else 0
+    out_tok = (getattr(usage, "candidates_token_count", None) or 0) if usage else 0
+    answer, category, sentiment = _parse_structured_reply(response.text or "", message)
+    cost = estimate_cost_usd(in_tok, out_tok) if (in_tok or out_tok) else None
+    stages = (
+        [
+            {
+                "stage": "MCP Job Search + Chat",
+                "input_tokens": in_tok,
+                "output_tokens": out_tok,
+                "cost_usd": cost,
+            }
+        ]
+        if (in_tok or out_tok)
+        else None
+    )
+    return AgentReply(
+        answer=answer,
+        category=category,
+        sentiment=sentiment,
+        input_tokens=in_tok or None,
+        output_tokens=out_tok or None,
+        estimated_cost_usd=cost,
+        jobs=jobs_payload or None,
+        stage_usage=stages,
+    )
+
+
+async def run_chat_agent(
     message: str,
     history: Sequence[dict[str, str]],
     pdf_path: str,
 ) -> AgentReply:
+    keyword = extract_job_search_keyword(message)
+    if keyword:
+        job_reply = await _run_job_search_chat(message, keyword, history)
+        if job_reply is not None:
+            return job_reply
+
     api_key = get_gemini_api_key()
     if not api_key:
         chunks = load_knowledge_base(pdf_path)
@@ -209,6 +331,19 @@ def run_chat_agent(
     out_tok = (getattr(usage, "candidates_token_count", None) or 0) if usage else 0
 
     answer, category, sentiment = _parse_structured_reply(response.text or "", message)
+    cost = estimate_cost_usd(in_tok, out_tok) if (in_tok or out_tok) else None
+    stages = (
+        [
+            {
+                "stage": "KB Retrieval + Chat",
+                "input_tokens": in_tok,
+                "output_tokens": out_tok,
+                "cost_usd": cost,
+            }
+        ]
+        if (in_tok or out_tok)
+        else None
+    )
 
     return AgentReply(
         answer=answer,
@@ -216,5 +351,6 @@ def run_chat_agent(
         sentiment=sentiment,
         input_tokens=in_tok or None,
         output_tokens=out_tok or None,
-        estimated_cost_usd=estimate_cost_usd(in_tok, out_tok) if (in_tok or out_tok) else None,
+        estimated_cost_usd=cost,
+        stage_usage=stages,
     )

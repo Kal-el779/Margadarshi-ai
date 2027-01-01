@@ -1,12 +1,19 @@
 from __future__ import annotations
 
+import asyncio
 import os
 import unittest
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import patch
 
-from app.agent import DEFAULT_BASE_URL, build_gemini_client, estimate_cost_usd, run_chat_agent
+from app.agent import (
+    DEFAULT_BASE_URL,
+    build_gemini_client,
+    estimate_cost_usd,
+    extract_job_search_keyword,
+    run_chat_agent,
+)
 
 PDF_PATH = str(
     (Path(__file__).parents[1] / "knowledge_base" / "Alumnx-AI-Labs-Overview.pdf").resolve()
@@ -16,7 +23,7 @@ PDF_PATH = str(
 class AgentTests(unittest.TestCase):
     def test_falls_back_to_extractive_answer_without_api_key(self) -> None:
         with patch("app.agent.get_gemini_api_key", return_value=""):
-            reply = run_chat_agent("Who founded Alumnx AI Labs?", [], PDF_PATH)
+            reply = asyncio.run(run_chat_agent("Who founded Alumnx AI Labs?", [], PDF_PATH))
         self.assertIn("Vijender Pochampally", reply.answer)
         self.assertEqual(reply.category, "About Alumnx")
 
@@ -46,10 +53,12 @@ class AgentTests(unittest.TestCase):
         with patch("app.agent.get_gemini_api_key", return_value="test-key"), patch(
             "app.agent.build_gemini_client", return_value=fake_client
         ):
-            reply = run_chat_agent(
-                "Who founded Alumnx AI Labs?",
-                [{"role": "user", "content": "Hi"}],
-                PDF_PATH,
+            reply = asyncio.run(
+                run_chat_agent(
+                    "Who founded Alumnx AI Labs?",
+                    [{"role": "user", "content": "Hi"}],
+                    PDF_PATH,
+                )
             )
 
         self.assertIn("Vijender Pochampally", reply.answer)
@@ -58,6 +67,11 @@ class AgentTests(unittest.TestCase):
         self.assertEqual(reply.input_tokens, 42)
         self.assertEqual(reply.output_tokens, 12)
         self.assertEqual(reply.estimated_cost_usd, estimate_cost_usd(42, 12))
+
+    def test_extract_job_search_keyword(self) -> None:
+        self.assertEqual(extract_job_search_keyword("Find AI Engineer jobs"), "AI Engineer")
+        self.assertEqual(extract_job_search_keyword("Any internships available?"), "internship")
+        self.assertIsNone(extract_job_search_keyword("What is the Alumnx FDE Talent Hunt?"))
 
 
 if __name__ == "__main__":

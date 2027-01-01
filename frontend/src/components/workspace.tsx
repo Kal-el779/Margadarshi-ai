@@ -32,12 +32,22 @@ import {
 type Feedback = "happy" | "neutral" | "not_happy";
 type SentimentSource = "human_provided" | "ai_evaluated";
 
+type StageUsage = {
+  stage: string;
+  input_tokens: number;
+  output_tokens: number;
+  cost_usd?: number | null;
+};
+
 type Job = {
   title: string;
   company?: string;
   location?: string;
   url: string;
   match_score?: number;
+  match_reason?: string | null;
+  matching_skills?: string[] | null;
+  missing_skills?: string[] | null;
 };
 
 type ChatMessage = {
@@ -48,6 +58,7 @@ type ChatMessage = {
   inputTokens?: number;
   outputTokens?: number;
   estimatedCostUsd?: number | null;
+  stageUsage?: StageUsage[];
   category?: string;
   feedback?: Feedback;
   sentiment?: Feedback;
@@ -297,6 +308,8 @@ export function Workspace() {
         estimated_cost_usd?: number | null;
         category?: string;
         sentiment?: Feedback;
+        jobs?: Job[] | null;
+        stage_usage?: StageUsage[] | null;
       };
       if (!response.ok) {
         throw new Error(responseMessage(payload, "The agent couldn't answer."));
@@ -310,9 +323,11 @@ export function Workspace() {
         inputTokens: payload.input_tokens,
         outputTokens: payload.output_tokens,
         estimatedCostUsd: payload.estimated_cost_usd,
+        stageUsage: payload.stage_usage ?? undefined,
         category: payload.category,
         sentiment: payload.sentiment,
         sentimentSource: payload.sentiment ? "ai_evaluated" : undefined,
+        jobs: payload.jobs ?? undefined,
       };
       updateConversation(conversationId, (conversation) => ({
         ...conversation,
@@ -381,6 +396,7 @@ export function Workspace() {
         input_tokens?: number;
         output_tokens?: number;
         estimated_cost_usd?: number | null;
+        stage_usage?: StageUsage[] | null;
       };
       if (!response.ok) {
         throw new Error(responseMessage(payload, "Resume matching isn't available yet."));
@@ -395,6 +411,7 @@ export function Workspace() {
         inputTokens: payload.input_tokens,
         outputTokens: payload.output_tokens,
         estimatedCostUsd: payload.estimated_cost_usd,
+        stageUsage: payload.stage_usage ?? undefined,
       };
       updateConversation(conversationId, (conversation) => ({
         ...conversation,
@@ -485,6 +502,8 @@ export function Workspace() {
         <label className="search-field">
           <Search size={15} />
           <input
+            id="conversation-search"
+            name="conversation-search"
             value={query}
             onChange={(event) => setQuery(event.target.value)}
             placeholder="Search conversations"
@@ -604,6 +623,8 @@ export function Workspace() {
               {uploading ? <span className="tiny-spinner" /> : <Paperclip size={19} />}
             </button>
             <input
+              id="resume-upload-input"
+              name="resume"
               ref={fileInputRef}
               type="file"
               accept=".pdf,.doc,.docx,application/pdf,application/msword,application/vnd.openxmlformats-officedocument.wordprocessingml.document"
@@ -611,6 +632,8 @@ export function Workspace() {
               onChange={(event) => void uploadResume(event)}
             />
             <textarea
+              id="chat-message-input"
+              name="message"
               value={draft}
               onChange={(event) => setDraft(event.target.value)}
               onKeyDown={(event) => {
@@ -679,6 +702,18 @@ function MessageBubble({
                   <span className="job-card-details">
                     <strong>{job.title}</strong>
                     <small>{[job.company, job.location].filter(Boolean).join(" · ")}</small>
+                    {job.match_reason && <span className="job-match-reason">{job.match_reason}</span>}
+                    {((job.matching_skills && job.matching_skills.length > 0) ||
+                      (job.missing_skills && job.missing_skills.length > 0)) && (
+                      <span className="job-skill-tags">
+                        {job.matching_skills?.map((skill) => (
+                          <span key={`match-${skill}`} className="skill-tag match">+{skill}</span>
+                        ))}
+                        {job.missing_skills?.map((skill) => (
+                          <span key={`miss-${skill}`} className="skill-tag gap">-{skill}</span>
+                        ))}
+                      </span>
+                    )}
                   </span>
                   {job.match_score != null && <span className="match-score">{Math.round(job.match_score)}% match</span>}
                   <ArrowUp size={14} className="job-link-icon" />
@@ -693,7 +728,21 @@ function MessageBubble({
           <div className="message-tools">
             {message.id !== "welcome" && <span className="message-time">{formatTime(message.createdAt)}</span>}
             {message.inputTokens != null && message.outputTokens != null && (
-              <span className="usage-chip">{formatTokens(message.inputTokens + message.outputTokens)} tokens</span>
+              <span
+                className="usage-chip"
+                title={
+                  message.stageUsage && message.stageUsage.length > 0
+                    ? message.stageUsage
+                        .map(
+                          (s) =>
+                            `${s.stage}: ${s.input_tokens + s.output_tokens} tok`,
+                        )
+                        .join(" · ")
+                    : undefined
+                }
+              >
+                {formatTokens(message.inputTokens + message.outputTokens)} tokens
+              </span>
             )}
             {message.estimatedCostUsd != null && (
               <span className="usage-chip">${message.estimatedCostUsd.toFixed(4)}</span>

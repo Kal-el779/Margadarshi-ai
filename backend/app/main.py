@@ -44,14 +44,11 @@ class ChatRequest(BaseModel):
     history: list[HistoryMessage] = Field(default_factory=list, max_length=50)
 
 
-class ChatResponse(BaseModel):
-    message_id: str
-    answer: str
-    category: str | None = None
-    sentiment: SentimentValue | None = None
-    input_tokens: int | None = None
-    output_tokens: int | None = None
-    estimated_cost_usd: float | None = None
+class StageUsage(BaseModel):
+    stage: str
+    input_tokens: int
+    output_tokens: int
+    cost_usd: float | None = None
 
 
 class JobMatch(BaseModel):
@@ -60,6 +57,21 @@ class JobMatch(BaseModel):
     location: str | None = None
     url: str
     match_score: int | None = None
+    match_reason: str | None = None
+    matching_skills: list[str] | None = None
+    missing_skills: list[str] | None = None
+
+
+class ChatResponse(BaseModel):
+    message_id: str
+    answer: str
+    category: str | None = None
+    sentiment: SentimentValue | None = None
+    input_tokens: int | None = None
+    output_tokens: int | None = None
+    estimated_cost_usd: float | None = None
+    jobs: list[JobMatch] | None = None
+    stage_usage: list[StageUsage] | None = None
 
 
 class ResumeResponse(BaseModel):
@@ -69,6 +81,7 @@ class ResumeResponse(BaseModel):
     input_tokens: int | None = None
     output_tokens: int | None = None
     estimated_cost_usd: float | None = None
+    stage_usage: list[StageUsage] | None = None
 
 
 class FeedbackRequest(BaseModel):
@@ -94,13 +107,13 @@ def set_message_feedback(message_id: str, request: FeedbackRequest) -> dict[str,
 
 
 @app.post("/api/chat", response_model=ChatResponse)
-def chat(request: ChatRequest) -> ChatResponse:
+async def chat(request: ChatRequest) -> ChatResponse:
     pdf_path = os.path.join(
         os.getenv("KNOWLEDGE_BASE_DIR", "./knowledge_base"),
         "Alumnx-AI-Labs-Overview.pdf",
     )
     try:
-        reply = run_chat_agent(
+        reply = await run_chat_agent(
             message=request.message,
             history=[item.model_dump() for item in request.history],
             pdf_path=os.path.abspath(pdf_path),
@@ -142,6 +155,8 @@ def chat(request: ChatRequest) -> ChatResponse:
         category=reply.category,
         sentiment=reply.sentiment,
         sentiment_source="ai_evaluated" if reply.sentiment else None,
+        jobs=reply.jobs,
+        stage_usage=reply.stage_usage,
     )
 
     return ChatResponse(
@@ -152,6 +167,8 @@ def chat(request: ChatRequest) -> ChatResponse:
         input_tokens=reply.input_tokens,
         output_tokens=reply.output_tokens,
         estimated_cost_usd=reply.estimated_cost_usd,
+        jobs=[JobMatch(**job) for job in reply.jobs] if reply.jobs else None,
+        stage_usage=[StageUsage(**s) for s in reply.stage_usage] if reply.stage_usage else None,
     )
 
 
@@ -192,6 +209,9 @@ async def recommend_jobs(
             "location": job.location,
             "url": job.url,
             "match_score": job.match_score,
+            "match_reason": job.match_reason,
+            "matching_skills": job.matching_skills,
+            "missing_skills": job.missing_skills,
         }
         for job in result.jobs
     ]
@@ -213,6 +233,7 @@ async def recommend_jobs(
         output_tokens=result.output_tokens,
         estimated_cost_usd=result.estimated_cost_usd,
         jobs=jobs_payload,
+        stage_usage=result.stage_usage,
     )
 
     return ResumeResponse(
@@ -222,4 +243,5 @@ async def recommend_jobs(
         input_tokens=result.input_tokens,
         output_tokens=result.output_tokens,
         estimated_cost_usd=result.estimated_cost_usd,
+        stage_usage=[StageUsage(**s) for s in result.stage_usage] if result.stage_usage else None,
     )
