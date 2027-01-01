@@ -163,6 +163,35 @@ def update_message_feedback(message_id: str, feedback: str) -> bool:
         return cursor.rowcount > 0
 
 
+def get_latest_resume_context(conversation_id: str) -> str | None:
+    with _connect() as conn:
+        row = conn.execute(
+            """
+            SELECT content, jobs_json
+            FROM messages
+            WHERE conversation_id = ? AND role = 'assistant' AND jobs_json IS NOT NULL
+            ORDER BY created_at DESC, rowid DESC
+            LIMIT 1
+            """,
+            (conversation_id,),
+        ).fetchone()
+    if row is None:
+        return None
+
+    summary = (row["content"] or "")[:400]
+    jobs = json.loads(row["jobs_json"] or "[]")
+    job_lines = []
+    for job in jobs[:5]:
+        score = f" ({job['match_score']}% match)" if job.get("match_score") is not None else ""
+        missing = (
+            f" | Missing: {', '.join(job['missing_skills'])}"
+            if job.get("missing_skills")
+            else ""
+        )
+        job_lines.append(f"- {job.get('title', 'Role')}{score}{missing}")
+    return f"Resume Summary: {summary}\nMatched Jobs:\n" + "\n".join(job_lines)
+
+
 def list_conversations() -> list[dict[str, Any]]:
     with _connect() as conn:
         conv_rows = conn.execute(

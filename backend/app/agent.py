@@ -39,10 +39,11 @@ CATEGORIES = (
 
 SYSTEM_INSTRUCTION = (
     "You are the Alumnx AI career copilot. Answer questions about Alumnx AI Labs "
-    "using ONLY the provided Knowledge Base passages. Cite page numbers and section "
-    "names when available. If the passages do not contain the answer, say so clearly "
-    "and do not guess. Respond ONLY with valid JSON containing keys: "
-    '"answer" (string), "category" (one of: '
+    "using ONLY the provided Knowledge Base passages (and the Candidate Resume & "
+    "Matched Jobs context when provided for resume/career follow-ups). Cite page "
+    "numbers and section names when referencing the Knowledge Base. If the provided "
+    "context does not contain the answer, say so clearly and do not guess. Respond "
+    'ONLY with valid JSON containing keys: "answer" (string), "category" (one of: '
     + ", ".join(CATEGORIES)
     + '), and "sentiment" (user\'s likely sentiment: "happy", "neutral", or "not_happy").'
 )
@@ -291,10 +292,33 @@ async def _run_job_search_chat(
     )
 
 
+def _is_resume_followup(message: str) -> bool:
+    lowered = message.lower()
+    return any(
+        term in lowered
+        for term in (
+            "resume",
+            "cv",
+            "job",
+            "role",
+            "apply",
+            "fit",
+            "skill",
+            "missing",
+            "gap",
+            "recommend",
+            "which one",
+            "improve",
+            "match",
+        )
+    )
+
+
 async def run_chat_agent(
     message: str,
     history: Sequence[dict[str, str]],
     pdf_path: str,
+    resume_context: str | None = None,
 ) -> AgentReply:
     keyword = extract_job_search_keyword(message)
     if keyword:
@@ -324,7 +348,12 @@ async def run_chat_agent(
             response_mime_type="application/json",
         ),
     )
-    prompt = f"Knowledge Base passages:\n{kb_context}\n\nUser question: {message}"
+    context_parts = [f"Knowledge Base passages:\n{kb_context}"]
+    if resume_context and _is_resume_followup(message):
+        context_parts.append(
+            f"Candidate Resume & Matched Jobs context:\n{resume_context}"
+        )
+    prompt = "\n\n".join(context_parts) + f"\n\nUser question: {message}"
     response = chat.send_message(prompt)
     usage = getattr(response, "usage_metadata", None)
     in_tok = (getattr(usage, "prompt_token_count", None) or 0) if usage else 0

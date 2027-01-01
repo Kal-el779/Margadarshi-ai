@@ -412,3 +412,12 @@ button:focus-visible, a:focus-visible, input:focus-visible, textarea:focus-visib
 .skill-tag { padding: 1px 6px; border-radius: 999px; font-size: 9.5px; font-weight: 600; }
 .skill-tag.match { background: #e8f5ee; color: #2b7a5b; }
 .skill-tag.gap { background: #fdf3e7; color: #9c6a24; }
+
+.formatted-content { display: flex; flex-direction: column; gap: 6px; }
+.formatted-content p { margin: 0; }
+.formatted-list { margin: 2px 0 2px 18px; padding: 0; display: flex; flex-direction: column; gap: 4px; }
+.inline-code { padding: 1px 5px; border-radius: 4px; background: rgba(0, 0, 0, 0.06); font-family: var(--font-geist-mono), monospace; font-size: 0.9em; }
+.stage-breakdown { margin-top: 12px; padding-top: 10px; border-top: 1px solid #eef1f2; display: flex; flex-direction: column; gap: 6px; }
+.stage-heading { font-size: 10px; font-weight: 600; color: #7a868c; text-transform: uppercase; letter-spacing: 0.04em; }
+.stage-row { display: flex; justify-content: space-between; font-size: 11px; color: #54626a; }
+.stage-row b { color: #2f3b42; font-weight: 600; }

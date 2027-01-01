@@ -666,6 +666,56 @@ export function Workspace() {
   );
 }
 
+function renderInlineMarkdown(text: string): ReactNode[] {
+  const parts = text.split(/(\*\*[^*]+\*\*|`[^`]+`|\*[^*]+\*)/g);
+  return parts.map((part, index) => {
+    if (part.startsWith("**") && part.endsWith("**") && part.length > 4) {
+      return <strong key={index}>{part.slice(2, -2)}</strong>;
+    }
+    if (part.startsWith("`") && part.endsWith("`") && part.length > 2) {
+      return <code key={index} className="inline-code">{part.slice(1, -1)}</code>;
+    }
+    if (part.startsWith("*") && part.endsWith("*") && part.length > 2) {
+      return <em key={index}>{part.slice(1, -1)}</em>;
+    }
+    return part;
+  });
+}
+
+function FormattedMessage({ content }: { content: string }) {
+  const lines = content.split(/\r?\n/);
+  const blocks: ReactNode[] = [];
+  let listItems: string[] = [];
+
+  const flushList = (keyPrefix: number) => {
+    if (listItems.length === 0) return;
+    blocks.push(
+      <ul key={`list-${keyPrefix}`} className="formatted-list">
+        {listItems.map((item, idx) => (
+          <li key={idx}>{renderInlineMarkdown(item)}</li>
+        ))}
+      </ul>,
+    );
+    listItems = [];
+  };
+
+  lines.forEach((rawLine, index) => {
+    const trimmed = rawLine.trim();
+    const bulletMatch = trimmed.match(/^(?:[-*•]|\d+\.)\s+(.*)$/);
+    if (bulletMatch) {
+      listItems.push(bulletMatch[1]);
+      return;
+    }
+    flushList(index);
+    if (trimmed) {
+      blocks.push(<p key={`p-${index}`}>{renderInlineMarkdown(trimmed)}</p>);
+    }
+  });
+  flushList(lines.length);
+
+  return <div className="formatted-content">{blocks}</div>;
+}
+
 function MessageBubble({
   message,
   onFeedback,
@@ -693,7 +743,7 @@ function MessageBubble({
               <Check size={16} className="file-check" />
             </div>
           )}
-          {message.content && <p>{message.content}</p>}
+          {message.content && <FormattedMessage content={message.content} />}
           {message.jobs && message.jobs.length > 0 && (
             <div className="job-list">
               {message.jobs.map((job, index) => (
@@ -802,6 +852,17 @@ function AnalyticsPage({ conversations, onBack }: AnalyticsPageProps) {
       .slice(0, 5);
     const human = rated.filter((message) => message.sentimentSource === "human_provided");
     const ai = rated.filter((message) => message.sentimentSource === "ai_evaluated");
+    const stages = new Map<string, { tokens: number; cost: number }>();
+    assistantMessages.forEach((message) => {
+      message.stageUsage?.forEach((entry) => {
+        const prev = stages.get(entry.stage) ?? { tokens: 0, cost: 0 };
+        stages.set(entry.stage, {
+          tokens: prev.tokens + entry.input_tokens + entry.output_tokens,
+          cost: prev.cost + (entry.cost_usd ?? 0),
+        });
+      });
+    });
+    const stageRows = [...stages.entries()].sort((a, b) => b[1].tokens - a[1].tokens);
     return {
       assistantMessages,
       rated,
@@ -812,6 +873,7 @@ function AnalyticsPage({ conversations, onBack }: AnalyticsPageProps) {
       categoryRows,
       human,
       ai,
+      stageRows,
     };
   }, [conversations]);
 
@@ -910,7 +972,18 @@ function AnalyticsPage({ conversations, onBack }: AnalyticsPageProps) {
               <div><span>Output tokens</span><strong>{formatTokens(analytics.outputTokens)}</strong></div>
               <div className="usage-total"><span>Total tracked</span><strong>{formatTokens(analytics.totalTokens)}</strong></div>
             </div>
-            <p className="cost-disclaimer">Exact token and cost breakdowns become available when Gemini usage reporting is connected.</p>
+            {analytics.stageRows.length > 0 && (
+              <div className="stage-breakdown">
+                <span className="stage-heading">Stage-wise breakdown</span>
+                {analytics.stageRows.map(([stage, stats]) => (
+                  <div className="stage-row" key={stage}>
+                    <span>{stage}</span>
+                    <b>{formatTokens(stats.tokens)} · ${stats.cost.toFixed(4)}</b>
+                  </div>
+                ))}
+              </div>
+            )}
+            <p className="cost-disclaimer">Tracked per turn and per stage from Gemini API usage metadata.</p>
           </section>
 
           <section className="dashboard-card activity-card">
@@ -933,7 +1006,7 @@ function AnalyticsPage({ conversations, onBack }: AnalyticsPageProps) {
             )}
           </section>
         </div>
-        <footer className="analytics-footer"><span className="footer-dot" /> Analytics are currently stored in this browser. Connect the backend for shared reporting.</footer>
+        <footer className="analytics-footer"><span className="footer-dot" /> Persisted in the backend SQLite database with browser cache fallback.</footer>
       </section>
     </main>
   );

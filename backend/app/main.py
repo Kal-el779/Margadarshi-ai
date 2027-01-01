@@ -11,6 +11,7 @@ from pydantic import BaseModel, Field
 from app.agent import SentimentValue, run_chat_agent
 from app.db import (
     ensure_conversation,
+    get_latest_resume_context,
     init_db,
     list_conversations,
     save_message,
@@ -22,11 +23,15 @@ init_db()
 
 app = FastAPI(title="Alumnx AI Agent API", version="0.1.0")
 
+allowed_origins = [
+    origin.strip()
+    for origin in os.getenv("FRONTEND_ORIGIN", "http://localhost:3000").split(",")
+    if origin.strip()
+]
+
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=[
-        os.getenv("FRONTEND_ORIGIN", "http://localhost:3000"),
-    ],
+    allow_origins=allowed_origins,
     allow_credentials=True,
     allow_methods=["GET", "POST", "PATCH", "DELETE"],
     allow_headers=["*"],
@@ -113,10 +118,12 @@ async def chat(request: ChatRequest) -> ChatResponse:
         "Alumnx-AI-Labs-Overview.pdf",
     )
     try:
+        resume_ctx = get_latest_resume_context(str(request.conversation_id))
         reply = await run_chat_agent(
             message=request.message,
             history=[item.model_dump() for item in request.history],
             pdf_path=os.path.abspath(pdf_path),
+            resume_context=resume_ctx,
         )
     except FileNotFoundError as error:
         raise HTTPException(

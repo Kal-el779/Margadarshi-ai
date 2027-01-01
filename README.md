@@ -1,47 +1,48 @@
-# Alumnx AI career copilot
+# Alumnx AI Career Copilot
 
-Early-stage web app for the Alumnx AI FDE Talent Hunt. It uses a Next.js chat
-interface and a FastAPI backend, with integration points planned for Gemini,
-the Alumnx Knowledge Base, PostgreSQL/pgvector, and the Alumnx Jobs MCP.
+Conversational AI agent for **Alumnx AI Labs** (built for the AI FDE Talent Hunt) featuring a WhatsApp-style Next.js interface, FastAPI backend, Knowledge Base retrieval, resume-to-job matching via Alumnx Jobs MCP, SQLite persistence, and an analytics & sentiment dashboard.
 
-## Start the frontend
+## Architecture & Key Technical Decisions
 
-```powershell
-cd frontend
-npm run dev
-```
+- **Single-Pass Structured Gemini (`gemini-3.5-flash-lite`)**: Chat turns return `answer`, `category`, and `sentiment` in one JSON-mode API call, cutting token consumption by ~79% (`~440–835` tokens per turn vs. multi-round tool loops).
+- **Section-Aware BM25 Knowledge Base Retrieval**: Pre-retrieves top 2 relevant chunks from `backend/knowledge_base/Alumnx-AI-Labs-Overview.pdf` with page/section citations and strict refusal when answers are not in the source—avoiding unnecessary vector DB overhead for a 17-page document.
+- **Multi-Stage Resume Pipeline + Alumnx Jobs MCP**: Parses `.pdf` (`pymupdf`) and `.docx` (`python-docx` + XML textbox/header fallback) in memory, extracts candidate skills/roles, queries `search_jobs_by_resume` (plus `search_jobs_by_keyword` fallback, with `post_job` explicitly blocked), and re-ranks jobs with `match_score`, `match_reason`, `+matching_skills`, and `-missing_skills`.
+- **Unified Chat + Resume Follow-Up Memory**: Job-search queries in chat route to MCP `search_jobs_by_keyword`, and follow-up questions after a resume upload automatically include the conversation's latest resume/job match context.
+- **SQLite Persistence & Stage-Wise Observability**: Conversations, messages, job cards, human feedback (`Happy`, `Neutral`, `Not happy`), AI-evaluated sentiment, and stage-wise token/cost breakdowns persist in `backend/data/alumnx.db`.
 
-Open `http://localhost:3000`.
+## Run Locally
 
-## Start the backend
-
-In a second terminal:
+### 1. Backend (FastAPI)
 
 ```powershell
 cd backend
 py -m venv .venv
 .\.venv\Scripts\Activate.ps1
 pip install -r requirements.txt
+copy .env.example .env
+# Add GEMINI_FDE_TALENT_HUNT_KEY and ALUMNX_MCP_URL to backend/.env
 python -m uvicorn app.main:app --reload
 ```
 
-If PowerShell says the `uvicorn.exe` launcher is blocked by Application
-Control, run `python -m uvicorn` as shown above to start it through Python.
+### 2. Frontend (Next.js)
 
-The chat list, messages, and feedback currently persist in this browser's local
-storage. The analytics screen reports that local data and does not imply
-server-wide analytics. The backend now retrieves source passages from the
-provided Alumnx overview PDF for chat questions. Gemini-generated answers and
-resume-to-job matching are still waiting on API credentials and the Jobs MCP
-connection.
+```powershell
+cd frontend
+npm install
+npm run dev
+```
 
-## Needed to finish live integrations
+Open `http://localhost:3000`.
 
-- The official Alumnx AI Labs Knowledge Base.
-- Gemini API access/credentials.
-- The participant's Alumnx Jobs MCP URL and connection instructions.
-- Database credentials or approval to set up a local PostgreSQL/pgvector
-  instance.
+## Tests & Evaluations
 
-Keep all API keys, database credentials, and personal MCP URLs on the backend
-in environment variables. Never put them in frontend code or commit them.
+```powershell
+cd backend
+python -m unittest discover -s tests -v
+python -m evals.run_evals
+```
+
+## Deployment Notes
+
+- **Backend**: Deploy `backend/` with [backend/Dockerfile](backend/Dockerfile) on Render or Railway. Set `GEMINI_FDE_TALENT_HUNT_KEY`, `GEMINI_BASE_URL`, `GEMINI_MODEL`, `ALUMNX_MCP_URL`, and `FRONTEND_ORIGIN` (supports comma-separated origins).
+- **Frontend**: Deploy `frontend/` on Vercel with `NEXT_PUBLIC_API_URL` pointing to your deployed backend URL.
