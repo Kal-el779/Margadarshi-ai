@@ -13,9 +13,9 @@ const geistMono = Geist_Mono({
 });
 
 export const metadata: Metadata = {
-  title: "Alumnx AI | Your career copilot",
+  title: "Margadarshi.ai | Alumnx Career Copilot",
   description:
-    "Explore Alumnx AI Labs programs and discover career opportunities.",
+    "Explore Alumnx AI Labs programs and discover career opportunities with Margadarshi.ai.",
 };
 
 export default function RootLayout({ children }: LayoutProps<"/">) {

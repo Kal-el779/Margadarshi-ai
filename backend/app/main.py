@@ -24,7 +24,7 @@ init_db()
 app = FastAPI(title="Alumnx AI Agent API", version="0.1.0")
 
 allowed_origins = [
-    origin.strip()
+    origin.strip().rstrip("/")
     for origin in os.getenv("FRONTEND_ORIGIN", "http://localhost:3000").split(",")
     if origin.strip()
 ]

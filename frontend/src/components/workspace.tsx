@@ -155,6 +155,8 @@ export function Workspace() {
   const [uploading, setUploading] = useState(false);
   const [hydrated, setHydrated] = useState(false);
   const [backendLive, setBackendLive] = useState(false);
+  const [sidebarMenuOpen, setSidebarMenuOpen] = useState(false);
+  const [headerMenuOpen, setHeaderMenuOpen] = useState(false);
   const [showScrollButton, setShowScrollButton] = useState(false);
   const fileInputRef = useRef<HTMLInputElement>(null);
   const scrollRef = useRef<HTMLDivElement>(null);
@@ -162,14 +164,25 @@ export function Workspace() {
 
   useEffect(() => {
     let active = true;
-    async function hydrate() {
+    async function checkHealth() {
       try {
         const healthRes = await fetch(`${API_URL}/health`);
         if (active && healthRes.ok) {
           setBackendLive(true);
+          return true;
         }
       } catch {
-        if (active) setBackendLive(false);
+        // Ignore transient cold-start error
+      }
+      return false;
+    }
+
+    async function hydrate() {
+      const ok = await checkHealth();
+      if (!ok && active) {
+        setTimeout(() => {
+          if (active) void checkHealth();
+        }, 4000);
       }
 
       try {
@@ -314,6 +327,7 @@ export function Workspace() {
       if (!response.ok) {
         throw new Error(responseMessage(payload, "The agent couldn't answer."));
       }
+      setBackendLive(true);
 
       const assistantMessage: ChatMessage = {
         id: payload.message_id ?? crypto.randomUUID(),
@@ -401,6 +415,7 @@ export function Workspace() {
       if (!response.ok) {
         throw new Error(responseMessage(payload, "Resume matching isn't available yet."));
       }
+      setBackendLive(true);
 
       const assistantMessage: ChatMessage = {
         id: payload.message_id ?? crypto.randomUUID(),
@@ -482,8 +497,8 @@ export function Workspace() {
         <div className="sidebar-brand">
           <div className="brand-mark"><Sparkles size={19} strokeWidth={2.2} /></div>
           <div className="brand-copy">
-            <strong>alumnx<span>.ai</span></strong>
-            <small>CAREER COPILOT</small>
+            <strong>margadarshi<span>.ai</span></strong>
+            <small>ALUMNX CAREER COPILOT</small>
           </div>
         </div>
 
@@ -495,9 +510,54 @@ export function Workspace() {
 
         <div className="sidebar-section-heading">
           <span>YOUR CHATS</span>
-          <button className="icon-button sidebar-more" aria-label="More chat options">
-            <MoreHorizontal size={18} />
-          </button>
+          <div className="menu-anchor">
+            <button
+              type="button"
+              className="icon-button sidebar-more"
+              aria-label="More chat options"
+              aria-expanded={sidebarMenuOpen}
+              onClick={() => {
+                setSidebarMenuOpen((open) => !open);
+                setHeaderMenuOpen(false);
+              }}
+            >
+              <MoreHorizontal size={18} />
+            </button>
+            {sidebarMenuOpen && (
+              <div className="dropdown-menu" role="menu">
+                <button
+                  type="button"
+                  role="menuitem"
+                  onClick={() => {
+                    startConversation();
+                    setSidebarMenuOpen(false);
+                  }}
+                >
+                  New conversation
+                </button>
+                <button
+                  type="button"
+                  role="menuitem"
+                  onClick={() => {
+                    setQuery("");
+                    setSidebarMenuOpen(false);
+                  }}
+                >
+                  Clear search
+                </button>
+                <button
+                  type="button"
+                  role="menuitem"
+                  onClick={() => {
+                    setActiveView("analytics");
+                    setSidebarMenuOpen(false);
+                  }}
+                >
+                  View analytics
+                </button>
+              </div>
+            )}
+          </div>
         </div>
         <label className="search-field">
           <Search size={15} />
@@ -552,18 +612,65 @@ export function Workspace() {
       <section className="main-panel">
         <header className="chat-header">
           <div className="chat-header-title">
-            <div className="mobile-brand"><span className="brand-mark"><Sparkles size={17} /></span>alumnx.ai</div>
+            <div className="mobile-brand"><span className="brand-mark"><Sparkles size={17} /></span>margadarshi.ai</div>
             <div className="header-bot-icon"><Bot size={18} /></div>
             <div>
-              <h1>Alumnx AI assistant</h1>
-              <p><span className="status-dot" /> Here to help you grow</p>
+              <h1>Margadarshi AI</h1>
+              <p><span className="status-dot" /> Alumnx career copilot · Here to help you grow</p>
             </div>
           </div>
           <div className="header-actions">
             <span className={backendLive ? "grounded-badge" : "grounded-badge pending"}>
               <span /> {backendLive ? "Knowledge Base live" : "Backend offline"}
             </span>
-            <button className="icon-button header-more" aria-label="More options"><MoreHorizontal size={20} /></button>
+            <div className="menu-anchor">
+              <button
+                type="button"
+                className="icon-button header-more"
+                aria-label="More options"
+                aria-expanded={headerMenuOpen}
+                onClick={() => {
+                  setHeaderMenuOpen((open) => !open);
+                  setSidebarMenuOpen(false);
+                }}
+              >
+                <MoreHorizontal size={20} />
+              </button>
+              {headerMenuOpen && (
+                <div className="dropdown-menu" role="menu">
+                  <button
+                    type="button"
+                    role="menuitem"
+                    onClick={() => {
+                      fileInputRef.current?.click();
+                      setHeaderMenuOpen(false);
+                    }}
+                  >
+                    Upload resume
+                  </button>
+                  <button
+                    type="button"
+                    role="menuitem"
+                    onClick={() => {
+                      setActiveView("analytics");
+                      setHeaderMenuOpen(false);
+                    }}
+                  >
+                    Open analytics
+                  </button>
+                  <button
+                    type="button"
+                    role="menuitem"
+                    onClick={() => {
+                      startConversation();
+                      setHeaderMenuOpen(false);
+                    }}
+                  >
+                    New conversation
+                  </button>
+                </div>
+              )}
+            </div>
             <button className="mobile-analytics icon-button" onClick={() => setActiveView("analytics")} aria-label="Open analytics">
               <BarChart3 size={18} />
             </button>
@@ -734,7 +841,7 @@ function MessageBubble({
     <article className={`message-row ${isUser ? "user-row" : "assistant-row"}`}>
       {!isUser && <div className="assistant-avatar"><Sparkles size={15} /></div>}
       <div className="message-body">
-        {!isUser && <span className="message-author">Alumnx AI {message.id !== "welcome" && <><span>·</span> {formatTime(message.createdAt)}</>}</span>}
+        {!isUser && <span className="message-author">Margadarshi AI {message.id !== "welcome" && <><span>·</span> {formatTime(message.createdAt)}</>}</span>}
         <div className={`message-bubble ${isUser ? "user-bubble" : "assistant-bubble"}`}>
           {message.attachment && (
             <div className="attachment-card">
@@ -889,7 +996,7 @@ function AnalyticsPage({ conversations, onBack }: AnalyticsPageProps) {
       <header className="analytics-header">
         <div className="analytics-brand">
           <span className="brand-mark"><Sparkles size={18} /></span>
-          <strong>alumnx<span>.ai</span></strong>
+          <strong>margadarshi<span>.ai</span></strong>
         </div>
         <button className="back-to-chat" onClick={onBack}><MessageCircle size={16} /> Back to chat</button>
       </header>
