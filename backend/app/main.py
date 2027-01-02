@@ -1,10 +1,12 @@
 from __future__ import annotations
 
 import os
+import time
+from collections import defaultdict, deque
 from typing import Literal
 from uuid import UUID, uuid4
 
-from fastapi import FastAPI, File, Form, Header, HTTPException, UploadFile
+from fastapi import FastAPI, File, Form, Header, HTTPException, Request, UploadFile
 from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel, Field
 
@@ -38,15 +40,24 @@ app.add_middleware(
 )
 
 
+@app.middleware("http")
+async def add_security_headers(request: Request, call_next):
+    response = await call_next(request)
+    response.headers["X-Content-Type-Options"] = "nosniff"
+    response.headers["X-Frame-Options"] = "DENY"
+    response.headers["Referrer-Policy"] = "strict-origin-when-cross-origin"
+    return response
+
+
 class HistoryMessage(BaseModel):
     role: Literal["assistant", "user"]
-    content: str
+    content: str = Field(min_length=1, max_length=2_000)
 
 
 class ChatRequest(BaseModel):
     conversation_id: UUID
     message: str = Field(min_length=1, max_length=10_000)
-    history: list[HistoryMessage] = Field(default_factory=list, max_length=50)
+    history: list[HistoryMessage] = Field(default_factory=list, max_length=20)
 
 
 class StageUsage(BaseModel):
@@ -93,9 +104,49 @@ class FeedbackRequest(BaseModel):
     feedback: SentimentValue
 
 
+RATE_WINDOW_SECONDS = 60.0
+CHAT_RATE_LIMIT = 20
+RESUME_RATE_LIMIT = 5
+_rate_buckets: dict[tuple[str, str], deque[float]] = defaultdict(deque)
+
+
+def _client_ip(request: Request) -> str:
+    forwarded = request.headers.get("x-forwarded-for", "")
+    if forwarded:
+        return forwarded.split(",")[0].strip()
+    return request.client.host if request.client else "unknown"
+
+
+def _enforce_rate_limit(bucket: str, key: str, limit: int) -> None:
+    now = time.monotonic()
+    window = _rate_buckets[(bucket, key)]
+    while window and now - window[0] > RATE_WINDOW_SECONDS:
+        window.popleft()
+    if len(window) >= limit:
+        raise HTTPException(
+            status_code=429,
+            detail="Too many requests. Please wait a minute before trying again.",
+        )
+    window.append(now)
+
+
 def _clean_session_id(x_session_id: str | None) -> str:
     cleaned = (x_session_id or "").strip()[:64]
     return cleaned or "default"
+
+
+def _validate_resume_magic_bytes(filename: str, content: bytes) -> None:
+    lower = filename.lower()
+    if lower.endswith(".pdf") and not content.lstrip().startswith(b"%PDF-"):
+        raise HTTPException(
+            status_code=415,
+            detail="Uploaded file content does not match a valid PDF document.",
+        )
+    if lower.endswith(".docx") and not content.startswith(b"PK\x03\x04"):
+        raise HTTPException(
+            status_code=415,
+            detail="Uploaded file content does not match a valid .docx document.",
+        )
 
 
 @app.get("/health")
@@ -131,9 +182,11 @@ def set_message_feedback(
 
 @app.post("/api/chat", response_model=ChatResponse)
 async def chat(
+    http_request: Request,
     request: ChatRequest,
     x_session_id: str | None = Header(default=None),
 ) -> ChatResponse:
+    _enforce_rate_limit("chat", _client_ip(http_request), CHAT_RATE_LIMIT)
     pdf_path = os.path.join(
         os.getenv("KNOWLEDGE_BASE_DIR", "./knowledge_base"),
         "Alumnx-AI-Labs-Overview.pdf",
@@ -206,10 +259,12 @@ async def chat(
 
 @app.post("/api/resume", response_model=ResumeResponse)
 async def recommend_jobs(
+    http_request: Request,
     conversation_id: UUID = Form(...),
     file: UploadFile = File(...),
     x_session_id: str | None = Header(default=None),
 ) -> ResumeResponse:
+    _enforce_rate_limit("resume", _client_ip(http_request), RESUME_RATE_LIMIT)
     conv_id = str(conversation_id)
     filename = file.filename or ""
     lower_name = filename.lower()
@@ -222,6 +277,7 @@ async def recommend_jobs(
     content = await file.read(10 * 1024 * 1024 + 1)
     if len(content) > 10 * 1024 * 1024:
         raise HTTPException(status_code=413, detail="Resume must be 10 MB or smaller.")
+    _validate_resume_magic_bytes(filename, content)
 
     try:
         result = await analyze_and_match_resume(filename, content)
