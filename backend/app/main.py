@@ -93,6 +93,11 @@ class FeedbackRequest(BaseModel):
     feedback: SentimentValue
 
 
+def _clean_session_id(x_session_id: str | None) -> str:
+    cleaned = (x_session_id or "").strip()[:64]
+    return cleaned or "default"
+
+
 @app.get("/health")
 def health() -> dict[str, str]:
     return {"status": "ok"}
@@ -102,12 +107,12 @@ def health() -> dict[str, str]:
 def get_conversations(
     x_session_id: str | None = Header(default=None),
 ) -> list[dict]:
-    return list_conversations(session_id=x_session_id)
+    return list_conversations(session_id=_clean_session_id(x_session_id))
 
 
 @app.patch("/api/messages/{message_id}/feedback")
-def set_message_feedback(message_id: str, request: FeedbackRequest) -> dict[str, str]:
-    updated = update_message_feedback(message_id, request.feedback)
+def set_message_feedback(message_id: UUID, request: FeedbackRequest) -> dict[str, str]:
+    updated = update_message_feedback(str(message_id), request.feedback)
     if not updated:
         raise HTTPException(status_code=404, detail="Message not found.")
     return {"status": "ok"}
@@ -147,7 +152,9 @@ async def chat(
         if len(request.message) > 36
         else request.message
     )
-    ensure_conversation(conv_id, title=title, session_id=x_session_id or "default")
+    ensure_conversation(
+        conv_id, title=title, session_id=_clean_session_id(x_session_id)
+    )
     save_message(
         message_id=str(uuid4()),
         conversation_id=conv_id,
@@ -229,7 +236,7 @@ async def recommend_jobs(
         for job in result.jobs
     ]
     ensure_conversation(
-        conv_id, title="Resume review", session_id=x_session_id or "default"
+        conv_id, title="Resume review", session_id=_clean_session_id(x_session_id)
     )
     save_message(
         message_id=str(uuid4()),
