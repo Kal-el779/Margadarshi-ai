@@ -180,6 +180,15 @@ def update_message_feedback(
         return cursor.rowcount > 0
 
 
+def delete_conversation(conversation_id: str, session_id: str) -> bool:
+    with _connect() as conn:
+        cursor = conn.execute(
+            "DELETE FROM conversations WHERE id = ? AND session_id = ?",
+            (conversation_id, session_id),
+        )
+        return cursor.rowcount > 0
+
+
 def get_latest_resume_context(
     conversation_id: str, session_id: str = "default"
 ) -> str | None:

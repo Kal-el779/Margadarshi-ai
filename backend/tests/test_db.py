@@ -7,6 +7,7 @@ from pathlib import Path
 from unittest.mock import patch
 
 from app.db import (
+    delete_conversation,
     ensure_conversation,
     init_db,
     list_conversations,
@@ -41,6 +42,9 @@ class DatabaseTests(unittest.TestCase):
                     ensure_conversation("conv-1", title="Hijack", session_id="sess-b")
                 convs = list_conversations(session_id="sess-a")
                 self.assertEqual(list_conversations(session_id=None), [])
+                self.assertFalse(delete_conversation("conv-1", session_id="sess-b"))
+                self.assertTrue(delete_conversation("conv-1", session_id="sess-a"))
+                self.assertEqual(list_conversations(session_id="sess-a"), [])
 
         self.assertEqual(len(convs), 1)
         self.assertEqual(convs[0]["title"], "Alumnx fees")

@@ -17,6 +17,7 @@ import {
   Sparkles,
   ThumbsDown,
   ThumbsUp,
+  Trash2,
   X,
 } from "lucide-react";
 import {
@@ -282,6 +283,26 @@ export function Workspace() {
     setActiveId(next.id);
     setActiveView("chat");
     setDraft("");
+  }
+
+  function deleteConversation(conversationId: string) {
+    if (!hydrated) return;
+    setConversations((current) => {
+      const remaining = current.filter((item) => item.id !== conversationId);
+      if (remaining.length === 0) {
+        const fresh = createConversation();
+        setActiveId(fresh.id);
+        return [fresh];
+      }
+      if (activeId === conversationId) {
+        setActiveId(remaining[0].id);
+      }
+      return remaining;
+    });
+    void fetch(`${API_URL}/api/conversations/${conversationId}`, {
+      method: "DELETE",
+      headers: { "X-Session-Id": getSessionId() },
+    }).catch(() => {});
   }
 
   async function sendMessage(
@@ -609,15 +630,29 @@ export function Workspace() {
             <p className="empty-sidebar">No conversations found.</p>
           )}
           {visibleConversations.map((conversation) => (
-            <button
+            <div
               key={conversation.id}
-              className={`conversation-item ${conversation.id === activeId ? "selected" : ""}`}
-              onClick={() => setActiveId(conversation.id)}
+              className={`conversation-row ${conversation.id === activeId ? "selected" : ""}`}
             >
-              <MessageCircle size={16} />
-              <span className="conversation-title">{conversation.title}</span>
-              <time>{hydrated ? formatListDate(conversation.updatedAt) : "…"}</time>
-            </button>
+              <button
+                type="button"
+                className={`conversation-item ${conversation.id === activeId ? "selected" : ""}`}
+                onClick={() => setActiveId(conversation.id)}
+              >
+                <MessageCircle size={16} />
+                <span className="conversation-title">{conversation.title}</span>
+                <time>{hydrated ? formatListDate(conversation.updatedAt) : "…"}</time>
+              </button>
+              <button
+                type="button"
+                className="icon-button conversation-delete"
+                aria-label={`Delete ${conversation.title}`}
+                title="Delete conversation"
+                onClick={() => deleteConversation(conversation.id)}
+              >
+                <Trash2 size={14} />
+              </button>
+            </div>
           ))}
         </nav>
 

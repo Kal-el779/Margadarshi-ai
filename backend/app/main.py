@@ -13,6 +13,7 @@ from pydantic import BaseModel, Field
 
 from app.agent import SentimentValue, run_chat_agent
 from app.db import (
+    delete_conversation,
     ensure_conversation,
     get_latest_resume_context,
     init_db,
@@ -179,6 +180,18 @@ def set_message_feedback(
         session_id=_clean_session_id(x_session_id),
     )
     return {"status": "ok", "persisted": updated}
+
+
+@app.delete("/api/conversations/{conversation_id}")
+def remove_conversation(
+    conversation_id: UUID,
+    x_session_id: str | None = Header(default=None),
+) -> dict[str, str | bool]:
+    deleted = delete_conversation(
+        str(conversation_id),
+        session_id=_clean_session_id(x_session_id),
+    )
+    return {"status": "ok", "deleted": deleted}
 
 
 @app.post("/api/chat", response_model=ChatResponse)
