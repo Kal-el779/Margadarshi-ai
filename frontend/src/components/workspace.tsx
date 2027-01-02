@@ -8,6 +8,7 @@ import {
   BriefcaseBusiness,
   Check,
   ChevronDown,
+  Copy,
   FileText,
   MessageCircle,
   MoreHorizontal,
@@ -139,6 +140,47 @@ function formatListDate(value: string) {
 
 function formatTokens(value: number) {
   return new Intl.NumberFormat("en", { notation: "compact" }).format(value);
+}
+
+function formatDateDivider(isoDate?: string): string {
+  if (!isoDate) return "Today";
+  const date = new Date(isoDate);
+  if (Number.isNaN(date.getTime())) return "Today";
+  const now = new Date();
+  const today = new Date(now.getFullYear(), now.getMonth(), now.getDate());
+  const target = new Date(date.getFullYear(), date.getMonth(), date.getDate());
+  const diffDays = Math.round((today.getTime() - target.getTime()) / 86_400_000);
+  if (diffDays === 0) return "Today";
+  if (diffDays === 1) return "Yesterday";
+  return date.toLocaleDateString([], { month: "short", day: "numeric", year: "numeric" });
+}
+
+function getFollowUpChips(lastMessage?: ChatMessage): string[] {
+  if (!lastMessage || lastMessage.role !== "assistant" || lastMessage.id === "welcome") {
+    return [];
+  }
+  if (lastMessage.jobs && lastMessage.jobs.length > 0) {
+    return [
+      "Which role fits me best?",
+      "What skills am I missing?",
+      "What programs does Alumnx offer?",
+    ];
+  }
+  if (
+    lastMessage.category === "Programs & Courses" ||
+    lastMessage.category === "Fees & Admissions"
+  ) {
+    return [
+      "Share alumni success stories",
+      "Find AI Engineer jobs",
+      "How do cohorts work?",
+    ];
+  }
+  return [
+    "What programs does Alumnx offer?",
+    "Find AI Engineer jobs",
+    "Share alumni success stories",
+  ];
 }
 
 function getErrorMessage(error: unknown) {
@@ -282,6 +324,10 @@ export function Workspace() {
 
   const activeConversation = conversations.find((item) => item.id === activeId);
   const activeMessageCount = activeConversation?.messages.length;
+  const lastMessage =
+    activeConversation?.messages[activeConversation.messages.length - 1];
+  const followUpChips =
+    !sending && !uploading ? getFollowUpChips(lastMessage) : [];
   const visibleConversations = conversations.filter((item) =>
     item.title.toLowerCase().includes(query.toLowerCase()),
   );
@@ -750,7 +796,14 @@ export function Workspace() {
             <div className="header-bot-icon"><Bot size={18} /></div>
             <div>
               <h1>Margadarshi AI</h1>
-              <p><span className="status-dot" /> Alumnx career copilot · Here to help you grow</p>
+              <p>
+                <span className="status-dot" />{" "}
+                {uploading
+                  ? "Reviewing resume…"
+                  : sending
+                    ? "Typing…"
+                    : "Online · Career Mentor for Alumnx"}
+              </p>
             </div>
           </div>
           <div className="header-actions">
@@ -813,7 +866,9 @@ export function Workspace() {
 
         <div className="conversation-scroll" ref={scrollRef} onScroll={handleScroll}>
           <div className="message-column">
-            <div className="date-divider"><span>Today</span></div>
+            <div className="date-divider">
+              <span>{hydrated ? formatDateDivider(activeConversation?.updatedAt) : "Today"}</span>
+            </div>
             {activeConversation?.messages.map((message) => (
               <MessageBubble
                 key={message.id}
@@ -824,10 +879,27 @@ export function Workspace() {
             {(sending || uploading) && (
               <div className="assistant-row">
                 <div className="assistant-avatar"><Sparkles size={15} /></div>
-                <div className="typing-indicator" aria-label={uploading ? "Analyzing resume" : "Thinking"}>
+                <div className="typing-indicator" aria-label={uploading ? "Analyzing resume" : "Margadarshi is typing"}>
                   <span /><span /><span />
-                  <small>{uploading ? "Reviewing your resume…" : "Thinking…"}</small>
+                  <small>
+                    {uploading
+                      ? "Reviewing your resume & matching Alumnx jobs…"
+                      : "Margadarshi is typing…"}
+                  </small>
                 </div>
+              </div>
+            )}
+            {followUpChips.length > 0 && (
+              <div className="followup-chips">
+                {followUpChips.map((chip) => (
+                  <button
+                    key={chip}
+                    type="button"
+                    onClick={() => sendSuggestion(chip)}
+                  >
+                    {chip}
+                  </button>
+                ))}
               </div>
             )}
             {activeConversation?.messages.length === 1 && (
@@ -965,6 +1037,15 @@ function MessageBubble({
   onFeedback: (messageId: string, feedback: Feedback) => void;
 }) {
   const isUser = message.role === "user";
+  const [copied, setCopied] = useState(false);
+
+  function copyContent() {
+    if (!message.content) return;
+    void navigator.clipboard?.writeText(message.content).then(() => {
+      setCopied(true);
+      setTimeout(() => setCopied(false), 1500);
+    });
+  }
   const feedbackOptions: { value: Feedback; label: string; icon: typeof ThumbsUp }[] = [
     { value: "happy", label: "Helpful", icon: ThumbsUp },
     { value: "neutral", label: "Neutral", icon: MessageCircle },
@@ -1032,11 +1113,22 @@ function MessageBubble({
                     : undefined
                 }
               >
-                {formatTokens(message.inputTokens + message.outputTokens)} tokens
+                {formatTokens(message.inputTokens + message.outputTokens)} tok
+                {message.estimatedCostUsd != null
+                  ? ` · $${message.estimatedCostUsd.toFixed(4)}`
+                  : ""}
               </span>
             )}
-            {message.estimatedCostUsd != null && (
-              <span className="usage-chip">${message.estimatedCostUsd.toFixed(4)}</span>
+            {message.id !== "welcome" && message.content && (
+              <button
+                type="button"
+                className="copy-button"
+                title="Copy reply"
+                aria-label="Copy reply"
+                onClick={copyContent}
+              >
+                {copied ? <Check size={12} /> : <Copy size={12} />}
+              </button>
             )}
             {message.sentimentSource === "human_provided" && (
               <span className="feedback-saved"><Check size={11} /> Feedback saved</span>
