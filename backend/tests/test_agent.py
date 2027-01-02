@@ -80,6 +80,10 @@ class AgentTests(unittest.TestCase):
         self.assertEqual(greet.output_tokens, 0)
         self.assertIn("Margadarshi AI", greet.answer)
 
+        smalltalk = asyncio.run(run_chat_agent("hmm how are u?", [], PDF_PATH))
+        self.assertEqual(smalltalk.input_tokens, 0)
+        self.assertIn("Margadarshi AI", smalltalk.answer)
+
         oos = asyncio.run(run_chat_agent("Who is Bill Gates?", [], PDF_PATH))
         self.assertEqual(oos.input_tokens, 0)
         self.assertEqual(oos.output_tokens, 0)

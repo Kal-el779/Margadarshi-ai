@@ -30,7 +30,11 @@ MIN_KB_SCORE = 2.2
 
 _FAQ_CACHE: dict[str, AgentReply] = {}
 _GREETING_RE = re.compile(
-    r"^(?:hi|hii+|hello|hey|good\s+(?:morning|afternoon|evening)|namaste|yo|hola)[!.\s]*$",
+    r"^(?:(?:hmm+|oh+|ok+|well)\s+)?(?:hi|hii+|hello|hey|good\s+(?:morning|afternoon|evening)|namaste|yo|hola|how\s+are\s+(?:you|u)|how's\s+it\s+going|what'?s\s+up|sup|who\s+are\s+(?:you|u)|what\s+can\s+(?:you|u)\s+do)[?!.\s]*$",
+    re.IGNORECASE,
+)
+_THANKS_RE = re.compile(
+    r"^(?:thanks?(?:\s+you)?|thank\s+you(?:\s+so\s+much)?|ty|awesome|great|cool|nice|got\s+it|ok(?:ay)?)[!.\s]*$",
     re.IGNORECASE,
 )
 _ZERO_WIDTH_RE = re.compile(r"[\u200b-\u200f\u202a-\u202e\u2060\ufeff]")
@@ -360,10 +364,20 @@ async def run_chat_agent(
     if _GREETING_RE.match(clean_message):
         return AgentReply(
             answer=(
-                "Hello! I'm Margadarshi AI, your Alumnx career copilot. Ask me about "
-                "Alumnx AI Labs programs and fees, search live jobs, or upload your "
-                "resume to explore matching roles."
+                "Doing great, thanks for asking! I'm Margadarshi AI, your Alumnx career "
+                "mentor. Ask me about Alumnx AI Labs programs and fees, search live jobs, "
+                "or upload your resume to explore matching roles."
             ),
+            category="General",
+            sentiment="happy",
+            input_tokens=0,
+            output_tokens=0,
+            estimated_cost_usd=0.0,
+        )
+
+    if _THANKS_RE.match(clean_message):
+        return AgentReply(
+            answer="You're welcome! Let me know if you'd like to explore Alumnx programs, search jobs, or review a resume.",
             category="General",
             sentiment="happy",
             input_tokens=0,
