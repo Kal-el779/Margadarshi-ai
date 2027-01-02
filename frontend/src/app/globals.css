@@ -432,3 +432,8 @@ button:focus-visible, a:focus-visible, input:focus-visible, textarea:focus-visib
 .conversation-delete { width: 26px; height: 26px; flex: 0 0 auto; opacity: 0; color: #8c9792; transition: opacity 0.15s ease, color 0.15s ease; }
 .conversation-row:hover .conversation-delete, .conversation-row.selected .conversation-delete, .conversation-delete:focus-visible { opacity: 1; }
 .conversation-delete:hover { color: #c94a4a; }
+
+.user-profile { width: 100%; border: 0; background: transparent; text-align: left; cursor: pointer; }
+.dropdown-menu a { display: block; width: 100%; padding: 7px 10px; border-radius: 7px; font-size: 12px; color: #2f3b42; text-decoration: none; }
+.dropdown-menu a:hover { background: #f3f6f5; }
+.dropdown-up { top: auto; bottom: calc(100% + 6px); left: 0; right: 0; }

@@ -171,6 +171,7 @@ export function Workspace() {
   const [backendLive, setBackendLive] = useState(false);
   const [sidebarMenuOpen, setSidebarMenuOpen] = useState(false);
   const [headerMenuOpen, setHeaderMenuOpen] = useState(false);
+  const [profileMenuOpen, setProfileMenuOpen] = useState(false);
   const [showScrollButton, setShowScrollButton] = useState(false);
   const fileInputRef = useRef<HTMLInputElement>(null);
   const scrollRef = useRef<HTMLDivElement>(null);
@@ -253,6 +254,31 @@ export function Workspace() {
       }
     }
   }, [conversations, hydrated]);
+
+  useEffect(() => {
+    if (!sidebarMenuOpen && !headerMenuOpen && !profileMenuOpen) return;
+    function handleOutsideClick(event: MouseEvent) {
+      const target = event.target as HTMLElement | null;
+      if (!target?.closest(".menu-anchor")) {
+        setSidebarMenuOpen(false);
+        setHeaderMenuOpen(false);
+        setProfileMenuOpen(false);
+      }
+    }
+    function handleEscape(event: KeyboardEvent) {
+      if (event.key === "Escape") {
+        setSidebarMenuOpen(false);
+        setHeaderMenuOpen(false);
+        setProfileMenuOpen(false);
+      }
+    }
+    document.addEventListener("mousedown", handleOutsideClick);
+    document.addEventListener("keydown", handleEscape);
+    return () => {
+      document.removeEventListener("mousedown", handleOutsideClick);
+      document.removeEventListener("keydown", handleEscape);
+    };
+  }, [sidebarMenuOpen, headerMenuOpen, profileMenuOpen]);
 
   const activeConversation = conversations.find((item) => item.id === activeId);
   const activeMessageCount = activeConversation?.messages.length;
@@ -662,13 +688,57 @@ export function Workspace() {
             <span>Analytics</span>
             <span className="nav-arrow"><ArrowUp size={13} /></span>
           </button>
-          <div className="user-profile">
-            <div className="avatar">A</div>
-            <div className="profile-copy">
-              <strong>Alumnx community</strong>
-              <span>Talent explorer</span>
-            </div>
-            <ChevronDown size={16} className="profile-chevron" />
+          <div className="menu-anchor">
+            <button
+              type="button"
+              className="user-profile"
+              aria-expanded={profileMenuOpen}
+              onClick={() => {
+                setProfileMenuOpen((open) => !open);
+                setSidebarMenuOpen(false);
+                setHeaderMenuOpen(false);
+              }}
+            >
+              <div className="avatar">A</div>
+              <div className="profile-copy">
+                <strong>Alumnx community</strong>
+                <span>Talent explorer</span>
+              </div>
+              <ChevronDown size={16} className="profile-chevron" />
+            </button>
+            {profileMenuOpen && (
+              <div className="dropdown-menu dropdown-up" role="menu">
+                <a
+                  href="https://alumnx.com/jobs"
+                  target="_blank"
+                  rel="noreferrer"
+                  role="menuitem"
+                  onClick={() => setProfileMenuOpen(false)}
+                >
+                  Alumnx Jobs portal
+                </a>
+                <button
+                  type="button"
+                  role="menuitem"
+                  onClick={() => {
+                    setActiveView("analytics");
+                    setProfileMenuOpen(false);
+                  }}
+                >
+                  Open analytics
+                </button>
+                <button
+                  type="button"
+                  role="menuitem"
+                  onClick={() => {
+                    startConversation();
+                    setProfileMenuOpen(false);
+                  }}
+                >
+                  New conversation
+                </button>
+              </div>
+            )}
           </div>
         </div>
       </aside>
