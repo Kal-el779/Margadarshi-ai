@@ -10,8 +10,12 @@ from dataclasses import dataclass
 from typing import Any
 
 import docx
-import httpx2
 import pymupdf
+
+try:
+    import httpx2 as _httpx
+except ImportError:  # pragma: no cover
+    import httpx as _httpx
 from dotenv import load_dotenv
 from mcp import ClientSession
 from mcp.client.streamable_http import streamable_http_client
@@ -164,7 +168,7 @@ async def call_mcp_tool(tool_name: str, arguments: dict[str, Any]) -> str:
     if not mcp_url:
         raise RuntimeError("ALUMNX_MCP_URL is not configured on the backend.")
 
-    async with httpx2.AsyncClient(timeout=25.0, follow_redirects=True) as http_client:
+    async with _httpx.AsyncClient(timeout=25.0, follow_redirects=True) as http_client:
         async with streamable_http_client(mcp_url, http_client=http_client) as (
             read_stream,
             write_stream,
