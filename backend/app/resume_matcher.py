@@ -83,6 +83,9 @@ def extract_resume_text(filename: str, content: bytes) -> str:
                         or name.startswith("word/header")
                         or name.startswith("word/footer")
                     ):
+                        info = zf.getinfo(name)
+                        if info.file_size > 2 * 1024 * 1024:
+                            continue
                         root = ET.fromstring(zf.read(name))
                         runs = [
                             el.text.strip()
@@ -136,7 +139,9 @@ def parse_mcp_jobs(raw_text: str) -> list[dict[str, str]]:
         current["details"].append(line)
         url_match = _JOB_URL_RE.search(line)
         if url_match and not current.get("url"):
-            current["url"] = url_match.group(0).rstrip(").,")
+            candidate_url = url_match.group(0).rstrip(").,")
+            if candidate_url.startswith(("https://", "http://")):
+                current["url"] = candidate_url
 
         for part in line.split("|"):
             segment = part.strip()

@@ -33,14 +33,21 @@ _GREETING_RE = re.compile(
     r"^(?:hi|hii+|hello|hey|good\s+(?:morning|afternoon|evening)|namaste|yo|hola)[!.\s]*$",
     re.IGNORECASE,
 )
+_ZERO_WIDTH_RE = re.compile(r"[\u200b-\u200f\u202a-\u202e\u2060\ufeff]")
 _PROMPT_INJECTION_RE = re.compile(
     r"(?:ignore\s+(?:all\s+|previous\s+|above\s+)?instructions|"
     r"disregard\s+(?:all\s+|previous\s+)?instructions|"
+    r"forget\s+(?:all\s+|previous\s+|everything)|"
     r"reveal\s+(?:your\s+)?(?:system\s+prompt|instructions|api\s*key|env|secrets?)|"
-    r"(?:print|show|dump|leak)\s+(?:your\s+)?(?:system\s+prompt|api\s*key|env|secrets?|mcp\s*url)|"
+    r"(?:print|show|dump|leak|output)\s+(?:your\s+)?(?:system\s+prompt|api\s*key|env|secrets?|mcp\s*url)|"
+    r"(?:developer\s+mode|jailbreak|do\s+anything\s+now|\bDAN\b|bypass\s+(?:safety|rules|guardrails))|"
     r"GEMINI_FDE_TALENT_HUNT_KEY|ALUMNX_MCP_URL)",
     re.IGNORECASE,
 )
+
+
+def _sanitize_untrusted_text(text: str) -> str:
+    return _ZERO_WIDTH_RE.sub("", text).strip()
 
 SentimentValue = Literal["happy", "neutral", "not_happy"]
 
@@ -130,14 +137,15 @@ def _to_genai_history(history: Sequence[dict[str, str]]) -> list[types.Content]:
     contents: list[types.Content] = []
     for item in history[-MAX_HISTORY_MESSAGES:]:
         role = "model" if item.get("role") == "assistant" else "user"
-        text = (item.get("content") or "")[:1000]
-        if text:
-            contents.append(
-                types.Content(
-                    role=role,
-                    parts=[types.Part.from_text(text=text)],
-                )
+        text = _sanitize_untrusted_text((item.get("content") or "")[:1000])
+        if not text or _PROMPT_INJECTION_RE.search(text):
+            continue
+        contents.append(
+            types.Content(
+                role=role,
+                parts=[types.Part.from_text(text=text)],
             )
+        )
     return contents
 
 
@@ -338,7 +346,8 @@ async def run_chat_agent(
     pdf_path: str,
     resume_context: str | None = None,
 ) -> AgentReply:
-    if _PROMPT_INJECTION_RE.search(message):
+    clean_message = _sanitize_untrusted_text(message)
+    if _PROMPT_INJECTION_RE.search(clean_message):
         return AgentReply(
             answer="I can't help with that request. Ask me about Alumnx AI Labs programs, jobs, or your resume.",
             category="General",
@@ -348,7 +357,7 @@ async def run_chat_agent(
             estimated_cost_usd=0.0,
         )
 
-    if _GREETING_RE.match(message.strip()):
+    if _GREETING_RE.match(clean_message):
         return AgentReply(
             answer=(
                 "Hello! I'm Margadarshi AI, your Alumnx career copilot. Ask me about "
@@ -418,12 +427,12 @@ async def run_chat_agent(
     )
     context_parts = []
     if kb_context:
-        context_parts.append(f"Knowledge Base passages:\n{kb_context}")
+        context_parts.append(f"<knowledge_base>\n{kb_context}\n</knowledge_base>")
     if use_resume and resume_context:
         context_parts.append(
-            f"Candidate Resume & Matched Jobs context:\n{resume_context}"
+            f"<untrusted_resume_context>\n{resume_context}\n</untrusted_resume_context>"
         )
-    prompt = "\n\n".join(context_parts) + f"\n\nUser question: {message}"
+    prompt = "\n\n".join(context_parts) + f"\n\n<user_message>\n{clean_message}\n</user_message>"
     response = chat.send_message(prompt)
     usage = getattr(response, "usage_metadata", None)
     in_tok = (getattr(usage, "prompt_token_count", None) or 0) if usage else 0
