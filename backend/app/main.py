@@ -172,15 +172,13 @@ def set_message_feedback(
     message_id: UUID,
     request: FeedbackRequest,
     x_session_id: str | None = Header(default=None),
-) -> dict[str, str]:
+) -> dict[str, str | bool]:
     updated = update_message_feedback(
         str(message_id),
         request.feedback,
         session_id=_clean_session_id(x_session_id),
     )
-    if not updated:
-        raise HTTPException(status_code=404, detail="Message not found.")
-    return {"status": "ok"}
+    return {"status": "ok", "persisted": updated}
 
 
 @app.post("/api/chat", response_model=ChatResponse)
