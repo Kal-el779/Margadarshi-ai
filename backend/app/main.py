@@ -212,7 +212,7 @@ async def recommend_jobs(
     except Exception as error:
         raise HTTPException(
             status_code=502,
-            detail=f"Could not complete resume job matching: {error}",
+            detail="Could not complete resume job matching. Please try again.",
         ) from error
 
     jobs_payload = [
