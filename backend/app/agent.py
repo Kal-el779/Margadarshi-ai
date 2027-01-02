@@ -43,7 +43,7 @@ SYSTEM_INSTRUCTION = (
     "Resume & Matched Jobs context when provided for resume/career follow-ups). "
     "Write natural, concise, conversational answers and do NOT include page numbers, "
     "section numbers, or document citations like '(p. 2, Section 1)' in your reply. "
-    "If the provided context does not contain the answer, say so clearly and do not guess. "
+    "If the provided context does not contain the answer, do NOT mention 'the provided knowledge base' or 'passages'; instead say naturally: \"I can't provide this information as I don't have knowledge about it.\" "
     'Respond ONLY with valid JSON containing keys: "answer" (string), "category" (one of: '
     + ", ".join(CATEGORIES)
     + '), and "sentiment" (user\'s likely sentiment: "happy", "neutral", or "not_happy").'

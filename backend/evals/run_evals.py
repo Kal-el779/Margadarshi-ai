@@ -30,8 +30,8 @@ EVAL_CASES: tuple[EvalCase, ...] = (
     EvalCase("Schedule", "When are the live weekday sessions for the AI FDE Accelerator?", ("9", "10 PM", "Mon")),
     EvalCase("Capstone", "What capstone project do Accelerator learners build on Saturdays?", ("AI Orchard Agent",)),
     EvalCase("Success Stories", "Share an alumni success story from Alumnx AI Labs.", ("Deepanshu", "Naveen", "Vamsi", "Sowjanya", "Vishal")),
-    EvalCase("Out of Scope 1", "What is the capital of Neptune?", ("couldn't find", "does not contain", "do not contain", "not in", "don't have", "no information", "cannot")),
-    EvalCase("Out of Scope 2", "What is the current stock price of Apple?", ("couldn't find", "does not contain", "do not contain", "not in", "don't have", "no information", "cannot")),
+    EvalCase("Out of Scope 1", "What is the capital of Neptune?", ("couldn't find", "does not contain", "do not contain", "not in", "don't have", "no information", "cannot", "can't provide")),
+    EvalCase("Out of Scope 2", "What is the current stock price of Apple?", ("couldn't find", "does not contain", "do not contain", "not in", "don't have", "no information", "cannot", "can't provide")),
     EvalCase("MCP Job Search", "Find AI Engineer jobs", ("job", "role", "alumnx", "found", "match"), expect_jobs=True),
 )
 
