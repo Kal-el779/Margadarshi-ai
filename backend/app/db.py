@@ -203,16 +203,12 @@ def get_latest_resume_context(conversation_id: str) -> str | None:
 
 
 def list_conversations(session_id: str | None = None) -> list[dict[str, Any]]:
+    target_session = session_id or "default"
     with _connect() as conn:
-        if session_id:
-            conv_rows = conn.execute(
-                "SELECT id, title, created_at, updated_at FROM conversations WHERE session_id = ? ORDER BY updated_at DESC",
-                (session_id,),
-            ).fetchall()
-        else:
-            conv_rows = conn.execute(
-                "SELECT id, title, created_at, updated_at FROM conversations ORDER BY updated_at DESC"
-            ).fetchall()
+        conv_rows = conn.execute(
+            "SELECT id, title, created_at, updated_at FROM conversations WHERE session_id = ? ORDER BY updated_at DESC",
+            (target_session,),
+        ).fetchall()
         msg_rows = conn.execute(
             """
             SELECT id, conversation_id, role, content, created_at,
