@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import logging
 import os
 import time
 from collections import defaultdict, deque
@@ -22,6 +23,7 @@ from app.db import (
 from app.resume_matcher import analyze_and_match_resume
 
 init_db()
+logger = logging.getLogger("alumnx")
 
 app = FastAPI(title="Alumnx AI Agent API", version="0.1.0")
 
@@ -150,6 +152,7 @@ def _validate_resume_magic_bytes(filename: str, content: bytes) -> None:
 
 
 @app.get("/health")
+@app.get("/api/status")
 def health() -> dict[str, str]:
     return {"status": "ok"}
 
@@ -286,6 +289,8 @@ async def recommend_jobs(
     except RuntimeError as error:
         raise HTTPException(status_code=503, detail=str(error)) from error
     except Exception as error:
+        safe_msg = str(error).split("http")[0].strip()
+        logger.error("Resume matching error (%s): %s", type(error).__name__, safe_msg)
         raise HTTPException(
             status_code=502,
             detail="Could not complete resume job matching. Please try again.",

@@ -10,6 +10,7 @@ from dataclasses import dataclass
 from typing import Any
 
 import docx
+import httpx2
 import pymupdf
 from dotenv import load_dotenv
 from mcp import ClientSession
@@ -163,15 +164,19 @@ async def call_mcp_tool(tool_name: str, arguments: dict[str, Any]) -> str:
     if not mcp_url:
         raise RuntimeError("ALUMNX_MCP_URL is not configured on the backend.")
 
-    async with streamable_http_client(mcp_url) as (read_stream, write_stream):
-        async with ClientSession(read_stream, write_stream) as session:
-            await session.initialize()
-            result = await session.call_tool(tool_name, arguments)
-            texts = [
-                getattr(item, "text", str(item))
-                for item in (result.content or [])
-            ]
-            return "\n".join(t for t in texts if t).strip()
+    async with httpx2.AsyncClient(timeout=25.0, follow_redirects=True) as http_client:
+        async with streamable_http_client(mcp_url, http_client=http_client) as (
+            read_stream,
+            write_stream,
+        ):
+            async with ClientSession(read_stream, write_stream) as session:
+                await session.initialize()
+                result = await session.call_tool(tool_name, arguments)
+                texts = [
+                    getattr(item, "text", str(item))
+                    for item in (result.content or [])
+                ]
+                return "\n".join(t for t in texts if t).strip()
 
 
 def _extract_profile_with_gemini(

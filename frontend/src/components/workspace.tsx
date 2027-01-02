@@ -179,7 +179,7 @@ export function Workspace() {
     let active = true;
     async function checkHealth() {
       try {
-        const healthRes = await fetch(`${API_URL}/health`);
+        const healthRes = await fetch(`${API_URL}/api/status`);
         if (active && healthRes.ok) {
           setBackendLive(true);
           return true;
