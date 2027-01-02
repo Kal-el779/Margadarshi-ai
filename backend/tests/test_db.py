@@ -35,8 +35,12 @@ class DatabaseTests(unittest.TestCase):
                     sentiment="neutral",
                     sentiment_source="ai_evaluated",
                 )
-                self.assertTrue(update_message_feedback("msg-1", "happy"))
+                self.assertFalse(update_message_feedback("msg-1", "not_happy", session_id="sess-b"))
+                self.assertTrue(update_message_feedback("msg-1", "happy", session_id="sess-a"))
+                with self.assertRaises(PermissionError):
+                    ensure_conversation("conv-1", title="Hijack", session_id="sess-b")
                 convs = list_conversations(session_id="sess-a")
+                self.assertEqual(list_conversations(session_id=None), [])
 
         self.assertEqual(len(convs), 1)
         self.assertEqual(convs[0]["title"], "Alumnx fees")

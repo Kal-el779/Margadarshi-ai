@@ -107,12 +107,23 @@ def health() -> dict[str, str]:
 def get_conversations(
     x_session_id: str | None = Header(default=None),
 ) -> list[dict]:
-    return list_conversations(session_id=_clean_session_id(x_session_id))
+    cleaned = (x_session_id or "").strip()[:64]
+    if not cleaned:
+        return []
+    return list_conversations(session_id=cleaned)
 
 
 @app.patch("/api/messages/{message_id}/feedback")
-def set_message_feedback(message_id: UUID, request: FeedbackRequest) -> dict[str, str]:
-    updated = update_message_feedback(str(message_id), request.feedback)
+def set_message_feedback(
+    message_id: UUID,
+    request: FeedbackRequest,
+    x_session_id: str | None = Header(default=None),
+) -> dict[str, str]:
+    updated = update_message_feedback(
+        str(message_id),
+        request.feedback,
+        session_id=_clean_session_id(x_session_id),
+    )
     if not updated:
         raise HTTPException(status_code=404, detail="Message not found.")
     return {"status": "ok"}
@@ -127,8 +138,20 @@ async def chat(
         os.getenv("KNOWLEDGE_BASE_DIR", "./knowledge_base"),
         "Alumnx-AI-Labs-Overview.pdf",
     )
+    session_id = _clean_session_id(x_session_id)
+    conv_id = str(request.conversation_id)
+    title = (
+        f"{request.message[:36]}…"
+        if len(request.message) > 36
+        else request.message
+    )
     try:
-        resume_ctx = get_latest_resume_context(str(request.conversation_id))
+        ensure_conversation(conv_id, title=title, session_id=session_id)
+    except PermissionError as error:
+        raise HTTPException(status_code=403, detail=str(error)) from error
+
+    try:
+        resume_ctx = get_latest_resume_context(conv_id, session_id=session_id)
         reply = await run_chat_agent(
             message=request.message,
             history=[item.model_dump() for item in request.history],
@@ -145,16 +168,6 @@ async def chat(
             status_code=500,
             detail="The configured Alumnx Knowledge Base PDF contains no readable text.",
         ) from error
-
-    conv_id = str(request.conversation_id)
-    title = (
-        f"{request.message[:36]}…"
-        if len(request.message) > 36
-        else request.message
-    )
-    ensure_conversation(
-        conv_id, title=title, session_id=_clean_session_id(x_session_id)
-    )
     save_message(
         message_id=str(uuid4()),
         conversation_id=conv_id,
@@ -235,9 +248,12 @@ async def recommend_jobs(
         }
         for job in result.jobs
     ]
-    ensure_conversation(
-        conv_id, title="Resume review", session_id=_clean_session_id(x_session_id)
-    )
+    try:
+        ensure_conversation(
+            conv_id, title="Resume review", session_id=_clean_session_id(x_session_id)
+        )
+    except PermissionError as error:
+        raise HTTPException(status_code=403, detail=str(error)) from error
     save_message(
         message_id=str(uuid4()),
         conversation_id=conv_id,

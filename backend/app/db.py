@@ -90,7 +90,7 @@ def ensure_conversation(
     now = timestamp or _now_iso()
     with _connect() as conn:
         existing = conn.execute(
-            "SELECT id, title FROM conversations WHERE id = ?",
+            "SELECT id, session_id, title FROM conversations WHERE id = ?",
             (conversation_id,),
         ).fetchone()
         if existing is None:
@@ -99,6 +99,8 @@ def ensure_conversation(
                 (conversation_id, session_id, title, now, now),
             )
         else:
+            if existing["session_id"] != session_id:
+                raise PermissionError("Conversation belongs to another session.")
             if existing["title"] == "New conversation" and title != "New conversation":
                 conn.execute(
                     "UPDATE conversations SET title = ?, updated_at = ? WHERE id = ?",
@@ -160,30 +162,41 @@ def save_message(
         )
 
 
-def update_message_feedback(message_id: str, feedback: str) -> bool:
+def update_message_feedback(
+    message_id: str, feedback: str, session_id: str = "default"
+) -> bool:
     with _connect() as conn:
         cursor = conn.execute(
             """
             UPDATE messages
             SET feedback = ?, sentiment = ?, sentiment_source = 'human_provided'
             WHERE id = ?
+              AND conversation_id IN (
+                  SELECT id FROM conversations WHERE session_id = ?
+              )
             """,
-            (feedback, feedback, message_id),
+            (feedback, feedback, message_id, session_id),
         )
         return cursor.rowcount > 0
 
 
-def get_latest_resume_context(conversation_id: str) -> str | None:
+def get_latest_resume_context(
+    conversation_id: str, session_id: str = "default"
+) -> str | None:
     with _connect() as conn:
         row = conn.execute(
             """
-            SELECT content, jobs_json
-            FROM messages
-            WHERE conversation_id = ? AND role = 'assistant' AND jobs_json IS NOT NULL
-            ORDER BY created_at DESC, rowid DESC
+            SELECT m.content, m.jobs_json
+            FROM messages m
+            JOIN conversations c ON c.id = m.conversation_id
+            WHERE m.conversation_id = ?
+              AND c.session_id = ?
+              AND m.role = 'assistant'
+              AND m.jobs_json IS NOT NULL
+            ORDER BY m.created_at DESC, m.rowid DESC
             LIMIT 1
             """,
-            (conversation_id,),
+            (conversation_id, session_id),
         ).fetchone()
     if row is None:
         return None
@@ -203,21 +216,25 @@ def get_latest_resume_context(conversation_id: str) -> str | None:
 
 
 def list_conversations(session_id: str | None = None) -> list[dict[str, Any]]:
-    target_session = session_id or "default"
+    if not session_id:
+        return []
     with _connect() as conn:
         conv_rows = conn.execute(
             "SELECT id, title, created_at, updated_at FROM conversations WHERE session_id = ? ORDER BY updated_at DESC",
-            (target_session,),
+            (session_id,),
         ).fetchall()
         msg_rows = conn.execute(
             """
-            SELECT id, conversation_id, role, content, created_at,
-                   input_tokens, output_tokens, estimated_cost_usd,
-                   category, feedback, sentiment, sentiment_source,
-                   attachment_json, jobs_json, stage_usage_json
-            FROM messages
-            ORDER BY created_at ASC, rowid ASC
-            """
+            SELECT m.id, m.conversation_id, m.role, m.content, m.created_at,
+                   m.input_tokens, m.output_tokens, m.estimated_cost_usd,
+                   m.category, m.feedback, m.sentiment, m.sentiment_source,
+                   m.attachment_json, m.jobs_json, m.stage_usage_json
+            FROM messages m
+            JOIN conversations c ON c.id = m.conversation_id
+            WHERE c.session_id = ?
+            ORDER BY m.created_at ASC, m.rowid ASC
+            """,
+            (session_id,),
         ).fetchall()
 
     messages_by_conv: dict[str, list[dict[str, Any]]] = {}

@@ -484,7 +484,10 @@ export function Workspace() {
     }));
     void fetch(`${API_URL}/api/messages/${messageId}/feedback`, {
       method: "PATCH",
-      headers: { "Content-Type": "application/json" },
+      headers: {
+        "Content-Type": "application/json",
+        "X-Session-Id": getSessionId(),
+      },
       body: JSON.stringify({ feedback }),
     }).catch(() => {});
   }
