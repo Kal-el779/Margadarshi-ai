@@ -73,6 +73,17 @@ class AgentTests(unittest.TestCase):
         self.assertEqual(extract_job_search_keyword("Any internships available?"), "internship")
         self.assertIsNone(extract_job_search_keyword("What is the Alumnx FDE Talent Hunt?"))
 
+    def test_greeting_and_out_of_scope_use_zero_tokens(self) -> None:
+        greet = asyncio.run(run_chat_agent("hi", [], PDF_PATH))
+        self.assertEqual(greet.input_tokens, 0)
+        self.assertEqual(greet.output_tokens, 0)
+        self.assertIn("Margadarshi AI", greet.answer)
+
+        oos = asyncio.run(run_chat_agent("Who is Bill Gates?", [], PDF_PATH))
+        self.assertEqual(oos.input_tokens, 0)
+        self.assertEqual(oos.output_tokens, 0)
+        self.assertIn("don't have knowledge about it", oos.answer)
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -25,6 +25,14 @@ OUTPUT_COST_PER_MILLION = 0.30
 MAX_HISTORY_MESSAGES = 6
 KB_CONTEXT_LIMIT = 2
 MAX_CHUNK_CHARS = 1200
+MAX_FAQ_CACHE_SIZE = 100
+MIN_KB_SCORE = 2.2
+
+_FAQ_CACHE: dict[str, AgentReply] = {}
+_GREETING_RE = re.compile(
+    r"^(?:hi|hii+|hello|hey|good\s+(?:morning|afternoon|evening)|namaste|yo|hola)[!.\s]*$",
+    re.IGNORECASE,
+)
 
 SentimentValue = Literal["happy", "neutral", "not_happy"]
 
@@ -90,11 +98,11 @@ def build_gemini_client(api_key: str) -> genai.Client:
     )
 
 
-def _format_kb_context(query: str, pdf_path: str) -> str:
+def _format_kb_context(query: str, pdf_path: str) -> str | None:
     chunks = load_knowledge_base(pdf_path)
     results = search_knowledge_base(query, chunks, limit=KB_CONTEXT_LIMIT)
-    if not results:
-        return "No matching passages found in the Knowledge Base."
+    if not results or results[0].score < MIN_KB_SCORE:
+        return None
 
     formatted: list[str] = []
     for result in results:
@@ -321,11 +329,52 @@ async def run_chat_agent(
     pdf_path: str,
     resume_context: str | None = None,
 ) -> AgentReply:
+    if _GREETING_RE.match(message.strip()):
+        return AgentReply(
+            answer=(
+                "Hello! I'm Margadarshi AI, your Alumnx career copilot. Ask me about "
+                "Alumnx AI Labs programs and fees, search live jobs, or upload your "
+                "resume to explore matching roles."
+            ),
+            category="General",
+            sentiment="happy",
+            input_tokens=0,
+            output_tokens=0,
+            estimated_cost_usd=0.0,
+        )
+
     keyword = extract_job_search_keyword(message)
     if keyword:
         job_reply = await _run_job_search_chat(message, keyword, history)
         if job_reply is not None:
             return job_reply
+
+    use_resume = bool(resume_context and _is_resume_followup(message))
+    cache_key = " ".join(message.lower().split())
+    if not history and not use_resume and cache_key in _FAQ_CACHE:
+        cached = _FAQ_CACHE[cache_key]
+        return AgentReply(
+            answer=cached.answer,
+            category=cached.category,
+            sentiment=cached.sentiment,
+            input_tokens=0,
+            output_tokens=0,
+            estimated_cost_usd=0.0,
+            stage_usage=[
+                {"stage": "FAQ Cache", "input_tokens": 0, "output_tokens": 0, "cost_usd": 0.0}
+            ],
+        )
+
+    kb_context = _format_kb_context(message, pdf_path)
+    if kb_context is None and not use_resume:
+        return AgentReply(
+            answer="I can't provide this information as I don't have knowledge about it.",
+            category="General",
+            sentiment="neutral",
+            input_tokens=0,
+            output_tokens=0,
+            estimated_cost_usd=0.0,
+        )
 
     api_key = get_gemini_api_key()
     if not api_key:
@@ -338,7 +387,6 @@ async def run_chat_agent(
             sentiment=evaluate_sentiment_fallback(message, answer),
         )
 
-    kb_context = _format_kb_context(message, pdf_path)
     client = build_gemini_client(api_key)
     model = os.getenv("GEMINI_MODEL", DEFAULT_MODEL).strip() or DEFAULT_MODEL
     chat = client.chats.create(
@@ -349,8 +397,10 @@ async def run_chat_agent(
             response_mime_type="application/json",
         ),
     )
-    context_parts = [f"Knowledge Base passages:\n{kb_context}"]
-    if resume_context and _is_resume_followup(message):
+    context_parts = []
+    if kb_context:
+        context_parts.append(f"Knowledge Base passages:\n{kb_context}")
+    if use_resume and resume_context:
         context_parts.append(
             f"Candidate Resume & Matched Jobs context:\n{resume_context}"
         )
@@ -375,7 +425,7 @@ async def run_chat_agent(
         else None
     )
 
-    return AgentReply(
+    reply = AgentReply(
         answer=answer,
         category=category,
         sentiment=sentiment,
@@ -384,3 +434,6 @@ async def run_chat_agent(
         estimated_cost_usd=cost,
         stage_usage=stages,
     )
+    if not history and not use_resume and len(_FAQ_CACHE) < MAX_FAQ_CACHE_SIZE:
+        _FAQ_CACHE[cache_key] = reply
+    return reply

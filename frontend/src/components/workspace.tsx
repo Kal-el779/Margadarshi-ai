@@ -80,7 +80,20 @@ type AnalyticsPageProps = {
 };
 
 const STORAGE_KEY = "alumnx-agent-conversations-v1";
+const SESSION_KEY = "alumnx-session-id-v1";
 const API_URL = process.env.NEXT_PUBLIC_API_URL ?? "http://localhost:8000";
+
+function getSessionId(): string {
+  try {
+    const existing = window.localStorage.getItem(SESSION_KEY);
+    if (existing) return existing;
+    const created = crypto.randomUUID();
+    window.localStorage.setItem(SESSION_KEY, created);
+    return created;
+  } catch {
+    return "default";
+  }
+}
 const MAX_FILE_SIZE = 10 * 1024 * 1024;
 const INITIAL_MESSAGE: ChatMessage = {
   id: "welcome",
@@ -186,7 +199,9 @@ export function Workspace() {
       }
 
       try {
-        const res = await fetch(`${API_URL}/api/conversations`);
+        const res = await fetch(`${API_URL}/api/conversations`, {
+          headers: { "X-Session-Id": getSessionId() },
+        });
         if (res.ok) {
           const remote = (await res.json()) as Conversation[];
           if (active && Array.isArray(remote) && remote.length > 0) {
@@ -304,7 +319,10 @@ export function Workspace() {
     try {
       const response = await fetch(`${API_URL}/api/chat`, {
         method: "POST",
-        headers: { "Content-Type": "application/json" },
+        headers: {
+          "Content-Type": "application/json",
+          "X-Session-Id": getSessionId(),
+        },
         body: JSON.stringify({
           conversation_id: conversationId,
           message: content,
@@ -400,6 +418,7 @@ export function Workspace() {
       formData.append("conversation_id", conversationId);
       const response = await fetch(`${API_URL}/api/resume`, {
         method: "POST",
+        headers: { "X-Session-Id": getSessionId() },
         body: formData,
       });
       const payload = (await response.json()) as {

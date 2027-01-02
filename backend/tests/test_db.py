@@ -21,7 +21,8 @@ class DatabaseTests(unittest.TestCase):
             db_file = str(Path(tmpdir) / "test.db")
             with patch.dict(os.environ, {"SQLITE_DB_PATH": db_file}):
                 init_db()
-                ensure_conversation("conv-1", title="Alumnx fees")
+                ensure_conversation("conv-1", title="Alumnx fees", session_id="sess-a")
+                ensure_conversation("conv-2", title="Other user", session_id="sess-b")
                 save_message(
                     message_id="msg-1",
                     conversation_id="conv-1",
@@ -35,7 +36,7 @@ class DatabaseTests(unittest.TestCase):
                     sentiment_source="ai_evaluated",
                 )
                 self.assertTrue(update_message_feedback("msg-1", "happy"))
-                convs = list_conversations()
+                convs = list_conversations(session_id="sess-a")
 
         self.assertEqual(len(convs), 1)
         self.assertEqual(convs[0]["title"], "Alumnx fees")

@@ -35,6 +35,7 @@ def init_db() -> None:
             """
             CREATE TABLE IF NOT EXISTS conversations (
                 id TEXT PRIMARY KEY,
+                session_id TEXT NOT NULL DEFAULT 'default',
                 title TEXT NOT NULL,
                 created_at TEXT NOT NULL,
                 updated_at TEXT NOT NULL
@@ -60,6 +61,14 @@ def init_db() -> None:
             );
             """
         )
+        conv_cols = {
+            row["name"]
+            for row in conn.execute("PRAGMA table_info(conversations)").fetchall()
+        }
+        if "session_id" not in conv_cols:
+            conn.execute(
+                "ALTER TABLE conversations ADD COLUMN session_id TEXT NOT NULL DEFAULT 'default'"
+            )
         cols = {
             row["name"]
             for row in conn.execute("PRAGMA table_info(messages)").fetchall()
@@ -76,6 +85,7 @@ def ensure_conversation(
     conversation_id: str,
     title: str = "New conversation",
     timestamp: str | None = None,
+    session_id: str = "default",
 ) -> None:
     now = timestamp or _now_iso()
     with _connect() as conn:
@@ -85,8 +95,8 @@ def ensure_conversation(
         ).fetchone()
         if existing is None:
             conn.execute(
-                "INSERT INTO conversations (id, title, created_at, updated_at) VALUES (?, ?, ?, ?)",
-                (conversation_id, title, now, now),
+                "INSERT INTO conversations (id, session_id, title, created_at, updated_at) VALUES (?, ?, ?, ?, ?)",
+                (conversation_id, session_id, title, now, now),
             )
         else:
             if existing["title"] == "New conversation" and title != "New conversation":
@@ -192,11 +202,17 @@ def get_latest_resume_context(conversation_id: str) -> str | None:
     return f"Resume Summary: {summary}\nMatched Jobs:\n" + "\n".join(job_lines)
 
 
-def list_conversations() -> list[dict[str, Any]]:
+def list_conversations(session_id: str | None = None) -> list[dict[str, Any]]:
     with _connect() as conn:
-        conv_rows = conn.execute(
-            "SELECT id, title, created_at, updated_at FROM conversations ORDER BY updated_at DESC"
-        ).fetchall()
+        if session_id:
+            conv_rows = conn.execute(
+                "SELECT id, title, created_at, updated_at FROM conversations WHERE session_id = ? ORDER BY updated_at DESC",
+                (session_id,),
+            ).fetchall()
+        else:
+            conv_rows = conn.execute(
+                "SELECT id, title, created_at, updated_at FROM conversations ORDER BY updated_at DESC"
+            ).fetchall()
         msg_rows = conn.execute(
             """
             SELECT id, conversation_id, role, content, created_at,

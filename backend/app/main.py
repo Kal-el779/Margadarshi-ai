@@ -4,7 +4,7 @@ import os
 from typing import Literal
 from uuid import UUID, uuid4
 
-from fastapi import FastAPI, File, Form, HTTPException, UploadFile
+from fastapi import FastAPI, File, Form, Header, HTTPException, UploadFile
 from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel, Field
 
@@ -99,8 +99,10 @@ def health() -> dict[str, str]:
 
 
 @app.get("/api/conversations")
-def get_conversations() -> list[dict]:
-    return list_conversations()
+def get_conversations(
+    x_session_id: str | None = Header(default=None),
+) -> list[dict]:
+    return list_conversations(session_id=x_session_id)
 
 
 @app.patch("/api/messages/{message_id}/feedback")
@@ -112,7 +114,10 @@ def set_message_feedback(message_id: str, request: FeedbackRequest) -> dict[str,
 
 
 @app.post("/api/chat", response_model=ChatResponse)
-async def chat(request: ChatRequest) -> ChatResponse:
+async def chat(
+    request: ChatRequest,
+    x_session_id: str | None = Header(default=None),
+) -> ChatResponse:
     pdf_path = os.path.join(
         os.getenv("KNOWLEDGE_BASE_DIR", "./knowledge_base"),
         "Alumnx-AI-Labs-Overview.pdf",
@@ -142,7 +147,7 @@ async def chat(request: ChatRequest) -> ChatResponse:
         if len(request.message) > 36
         else request.message
     )
-    ensure_conversation(conv_id, title=title)
+    ensure_conversation(conv_id, title=title, session_id=x_session_id or "default")
     save_message(
         message_id=str(uuid4()),
         conversation_id=conv_id,
@@ -183,6 +188,7 @@ async def chat(request: ChatRequest) -> ChatResponse:
 async def recommend_jobs(
     conversation_id: UUID = Form(...),
     file: UploadFile = File(...),
+    x_session_id: str | None = Header(default=None),
 ) -> ResumeResponse:
     conv_id = str(conversation_id)
     filename = file.filename or ""
@@ -222,7 +228,9 @@ async def recommend_jobs(
         }
         for job in result.jobs
     ]
-    ensure_conversation(conv_id, title="Resume review")
+    ensure_conversation(
+        conv_id, title="Resume review", session_id=x_session_id or "default"
+    )
     save_message(
         message_id=str(uuid4()),
         conversation_id=conv_id,
