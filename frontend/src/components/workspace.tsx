@@ -327,8 +327,15 @@ export function Workspace() {
           conversation_id: conversationId,
           message: content,
           history: activeConversation.messages
-            .filter((message) => message.id !== "welcome")
-            .map(({ role, content: text }) => ({ role, content: text })),
+            .filter(
+              (message) =>
+                message.id !== "welcome" && message.content.trim().length > 0,
+            )
+            .slice(-20)
+            .map(({ role, content: text }) => ({
+              role,
+              content: text.trim().slice(0, 2000),
+            })),
         }),
       });
       const payload = (await response.json()) as {
